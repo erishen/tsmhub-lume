@@ -264,10 +264,14 @@ Usage is parsed from the streamed SSE tail via `on_chunk` and written to `lume_u
 in `EDGE_DB` (key **prefix** only, never plaintext). Over-limit requests get `429`
 (rate) / `402` (quota) **before** proxying upstream. Ledger: `GET /api/edge/billing`.
 
-> ⚠️ `on_chunk` requires lume 0.15.0. The production container currently pins v0.14.2,
-> so billing/limits are a no-op there (graceful degradation) until the container lume
-> is upgraded. tsm-hub still records its own `lume-internal` usage for cost attribution;
-> with all-free models (`cost=0`) there is no double charging.
+> Production container lume was upgraded to **0.15.0** on 2026-11-28 (built from the
+> `work/lume/lume` worktree with the `on_chunk`/`hex_decode` framework changes; see
+> `Dockerfile.cutover` and `docs/cutover-plan.md`). Billing/observation are therefore
+> active in the container. The official v0.15.0 release tarball does **not** contain
+> those changes, which is why `lume.version` still pins v0.14.2 for the CI/vendor
+> download path — do not bump it until the framework changes are published upstream.
+> tsm-hub still records its own `lume-internal` usage for cost attribution; with all-free
+> models (`cost=0`) there is no double charging.
 
 ## Write gate (lume-core)
 

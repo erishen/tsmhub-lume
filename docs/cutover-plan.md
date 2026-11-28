@@ -11,9 +11,11 @@
 > **生产验证**：客户端用无效 tsm-hub key 经 `18108` → `200`（真实模型响应）；
 > 同 key 直连 tsm-hub 容器 → `401`。tsm-hub 只做路由/协议/能力执行，鉴权权威已移交给 Lume。
 >
-> **构建备注**：网络无法拉取 `golang:1.26-alpine` / `node:20-alpine`，且容器 lume 锁定
-> v0.14.2（无 `hex_decode`）。本次用两个 `Dockerfile.cutover` 以现有镜像为 base，
-> 分别替换交叉编译的 Go 二进制与新版 `.lume` 代码完成上线。
+> **构建备注**：网络无法拉取 `golang:1.26-alpine` / `node:20-alpine`，且官方 release
+> tarball（v0.14.2/v0.15.0）均**不含本仓的 `on_chunk`/`hex_decode` 框架改动**。
+> 本次用 `Dockerfile.cutover` 以现有镜像为 base：tsm-hub 侧替换交叉编译二进制，
+> tsmhub-lume 侧替换由 arm64 alpine 容器内编译工作树得到的 lume 0.15.0 与新版 `.lume`。
+> 因此 `lume.version` 仍锁 v0.14.2（CI/vendor 下载路径），待改动发布到官方 release 后统一。
 > `src/shadow.lume` 因此不再静态 import `bedrock`/`sagemaker` 适配器（需 0.15.0），
 > 但两文件保留，可在宿主 0.15.0 环境单独使用。
 >
