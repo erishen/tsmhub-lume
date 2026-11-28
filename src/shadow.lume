@@ -16,8 +16,9 @@ import "adapters/gemini.lume" as gemini;
 import "adapters/openai.lume" as openai;
 import "adapters/azure.lume" as azure;
 import "adapters/cohere.lume" as cohere;
-import "adapters/bedrock.lume" as bedrock;
-import "adapters/sagemaker.lume" as sagemaker;
+// 注意：bedrock.lume / sagemaker.lume 依赖 hex_decode（lume 0.15.0 内建）。
+// 容器锁定 lume v0.14.2，静态 import 会让 typecheck 失败（undefined variable）。
+// 它们保留在 src/adapters/ 供宿主 0.15.0 单独使用，暂不在主线注册。
 
 // 与 edge 观测共用同一个库，便于对账；必须跟随 EDGE_DB（否则测试/部署会把
 // 影子表写到默认路径，与观测表分离，且污染工作区）。
@@ -116,8 +117,6 @@ export func prepare(req, st) {
   else if (proto == "openai") { rq = openai.to_request(ob, str(UPSTREAM)); }
   else if (proto == "azure") { rq = azure.to_request(ob, str(UPSTREAM)); }
   else if (proto == "cohere") { rq = cohere.to_request(ob, str(UPSTREAM)); }
-  else if (proto == "bedrock") { rq = bedrock.to_request(ob, str(UPSTREAM)); }
-  else if (proto == "sagemaker") { rq = sagemaker.to_request(ob, str(UPSTREAM)); }
   else { return; }
   if (len(str(get(rq, "url", ""))) == 0) {
     put(st, "shadow_note", str(get(rq, "error", "no adapter")));
@@ -149,8 +148,6 @@ export func prepare(req, st) {
   else if (proto == "openai") { result = openai.from_response(raw, model); }
   else if (proto == "azure") { result = azure.from_response(raw, model); }
   else if (proto == "cohere") { result = cohere.from_response(raw, model); }
-  else if (proto == "bedrock") { result = bedrock.from_response(raw, model); }
-  else if (proto == "sagemaker") { result = sagemaker.from_response(raw, model); }
   if (stream_mode()) {
     put(st, "shadow_stream", parse_stream(str(get(r, "body", "")), proto));
     put(st, "shadow_proto", proto);

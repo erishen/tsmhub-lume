@@ -1,0 +1,4 @@
+# 阶段 3 切换镜像：复用现有 tsmhub-lume 运行环境，只替换含内部头注入的 .lume 代码。
+FROM tsmhub-lume:dev
+COPY tsmhub_lume.lume /app/tsmhub_lume.lume
+COPY src /app/src

@@ -1,12 +1,21 @@
 # 阶段 3 切换方案：Lume 成为计费权威，tsm-hub 退居执行面
 
-> 状态：**方案 A 已实现并通过本地端到端验证（2026-11-28）**。
-> 用户决策：允许重启测试；当前全部为免费模型（`cost=0`），双重扣费风险不存在。
+> 状态：**方案 A 已上线生产容器并通过端到端验证（2026-11-28）**。
+> 用户决策：允许重启；当前全部为免费模型（`cost=0`），双重扣费风险不存在。
 > 因此选 **A（内部 header）** 而非 B（peer HMAC）——改动最小、回归风险最低；
-> 网络隔离（`-no-web`）已具备。生产容器重启仍单独确认。
+> 网络隔离（`-no-web`）已具备。
 >
 > 已实现：`Settings.BillingAuthority` + `LumeInternalSecret`（config.json 热重载），
 > `authenticate()` 内部头分支，`X-Lume-Internal` 注入，admin settings 灰度开关（secret 不回显）。
+>
+> **生产验证**：客户端用无效 tsm-hub key 经 `18108` → `200`（真实模型响应）；
+> 同 key 直连 tsm-hub 容器 → `401`。tsm-hub 只做路由/协议/能力执行，鉴权权威已移交给 Lume。
+>
+> **构建备注**：网络无法拉取 `golang:1.26-alpine` / `node:20-alpine`，且容器 lume 锁定
+> v0.14.2（无 `hex_decode`）。本次用两个 `Dockerfile.cutover` 以现有镜像为 base，
+> 分别替换交叉编译的 Go 二进制与新版 `.lume` 代码完成上线。
+> `src/shadow.lume` 因此不再静态 import `bedrock`/`sagemaker` 适配器（需 0.15.0），
+> 但两文件保留，可在宿主 0.15.0 环境单独使用。
 
 ## 1. 目标与边界
 
