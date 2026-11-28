@@ -52,6 +52,8 @@ import "src/guard.lume" as guard;
 import "src/edge.lume" as edge;
 import "src/shadow.lume" as shadow;
 import "src/billing.lume" as billing;
+import "src/health.lume" as health;
+import "src/router.lume" as router;
 
 // 原样转发查询串（?days= &limit= &offset= &role= …）。
 func qs(req) {
@@ -453,6 +455,13 @@ get "/api/edge/billing", (req) => {
            body: stringify(billing.usage(get(qp, "days", 7))) };
 };
 
+// ---- provider 健康视图（只读）----
+// 对齐 tsm-hub /api/admin/health 的失败/熔断/半开状态，供对账与排障。
+get "/api/edge/health", (req) => {
+  return { status: 200, type: "application/json",
+           body: stringify(health.snapshot()) };
+};
+
 // ---- Lume 侧观测（只读，不鉴权/不计费）----
 // 只记录 /v1/* 流式响应里解析到的 usage，供与 tsm-hub 账单对账。
 // ⚠️ 这不是第二套计费系统：鉴权/计费权威仍在上游 tsm-hub。
@@ -485,5 +494,6 @@ route "POST", "/v1/*", (req) => {
 edge.init_db();     // 引导观测库（幂等：create table if not exists）
 shadow.init_db();   // 引导影子比对表（同上）
 billing.init_db();  // 引导计费/限流表（同上）
+router.init_db();   // 引导 provider 健康表（同上）
 
 run();  // 注册窗口关闭，开始伺服

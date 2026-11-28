@@ -130,12 +130,21 @@ export func prepare(req, st) {
   else if (proto == "azure") { rq = azure.to_request(ob, str(UPSTREAM)); }
   else if (proto == "cohere") { rq = cohere.to_request(ob, str(UPSTREAM)); }
   else if (proto == "lume-router") {
-    // Lume 自路由影子：按 model 选真实 target，构造 OpenAI 请求。
+    // Lume 自路由影子：非流式 failover 调用（健康排序 + 逐候选切换 + 健康上报）。
     // LUME_ROUTER_BASE 可覆盖 base（测试指 mock）；生产不设则用配置端点。
-    let target = router.pick(str(get(ob, "model", "")));
-    if (target == null) { put(st, "shadow_note", "no route"); return; }
-    rq = router.to_request(ob, target);
-    put(st, "shadow_provider", str(get(target, "provider_id", "")));
+    let rr = router.call_failover(ob, str(get(ob, "model", "")));
+    let dr = try(() => json(str(get(rr, "body", ""))));
+    if (dr.err == null) {
+      let ch = get(get(dr.ok, "choices", []), 0, {});
+      put(st, "shadow", {
+        content: str(get(get(ch, "message", {}), "content", "")),
+        finish_reason: str(get(ch, "finish_reason", "stop")),
+        usage: get(dr.ok, "usage", null),
+      });
+      put(st, "shadow_proto", proto);
+      put(st, "shadow_provider", str(get(rr, "provider_id", "")));
+    }
+    return;   // call_failover 已自行发请求，跳过下面的 http_post
   }
   else { return; }
   if (len(str(get(rq, "url", ""))) == 0) {

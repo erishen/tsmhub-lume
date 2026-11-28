@@ -39,7 +39,12 @@
 >   只含 `env:` 引用不落明文密钥）；按 priority 升序选候选 + 兜底路由 + model 替换 + key 注入。
 >   影子模式 `SHADOW_PROTOCOL=lume-router` 端到端验证：选路→请求构造→响应解析全通，
 >   usage 1540/1540 一致（文本差异来自 mock 的 SSE/JSON 端点内容不同）。
->   **未切主路径**；健康状态机/流式 failover/ITPM 预滤仍未实现。
+> - 步骤 2 补完（`src/health.lume`）：provider 健康状态机（SQLite 共享态），对齐
+>   tsm-hub `health.go`：连续失败 failMax→熔断冷却 cool 秒、从未成功过指数退避、
+>   failureTTL 惰性衰减、半开 priority 罚分、全熔断时挑一个探测；`router.call_failover`
+>   非流式逐候选切换 + 健康上报。验证：3 次失败后主路从 siliconflow 切 modelscope，
+>   成功后回切；mock 首候选失败 → `attempts=2, failover=true`；影子端到端记录正常。
+>   **未切主路径**；流式 failover / ITPM 预滤仍未实现（SSE 已写出部分无法撤回）。
 > - 步骤 3（**部分完成**，提交见下）：核实 Lume **已有** `regex`/`str_match` 内建
 >   （POSIX ERE findall → `[{text,index,groups}]`），无需改 lume-core。
 >   `src/fastpath.lume` 已实现近期 100% 命中的两个热插件（hi/hey/你好 问候、

@@ -7,6 +7,17 @@
 // ⚠️ 阶段 2 只用于影子验证（不切主路径），生产 /v1 仍经 tsm-hub 路由。
 
 import "routes_data.lume" as data;
+import "health.lume" as health;
+
+export func init_db() { health.init_db(); }
+
+func env_num(name, fallback) {
+  let v = env(name);
+  if (v == null or str(v) == "") { return fallback; }
+  let iv = try(() => int(str(v)));
+  if (iv.err == null) { return int(iv.ok); }
+  return fallback;
+}
 
 // 测试/影子可覆盖 provider base（如指向 mock），生产留空用配置里的真实端点。
 func base_of(pv) {
@@ -31,26 +42,61 @@ func targets_for(model) {
   return get(chosen, "targets", []);
 }
 
-// 按 priority 升序返回候选（简单选择排序；Lume 列表无索引写，131 target 足够）
-export func ordered_targets(model) {
-  let src = targets_for(model);
+// 按健康度 + priority 返回候选（对齐 tsm-hub router.go:110-160）：
+//   健康池正常排序；半开候选 priority + 罚分(5)；熔断中的排最后；
+//   全部熔断时挑一个做探测，避免单 provider 永远 502。
+func sort_by_effprio(pool) {
   let out = [];
-  let n = len(src);
+  let n = len(pool);
+  let used = {};   // put() 只接受 map，索引转字符串作 key
   for (i in range(n)) {
     let best_i = -1;
     let best_p = 999999;
     for (j in range(n)) {
-      let t = src[j];
-      if (bool(get(t, "_used", false))) { continue; }
-      let p = int(get(t, "priority", 100));
+      if (bool(get(used, str(j), false))) { continue; }
+      let p = int(get(pool[j], "_effprio", 100));
       if (p < best_p) { best_p = p; best_i = j; }
     }
     if (best_i < 0) { break; }
-    let t = src[best_i];
-    put(t, "_used", true);   // 原地标记（local copy of map reference）
-    push(out, t);
+    put(used, str(best_i), true);
+    push(out, pool[best_i]);
   }
   return out;
+}
+
+export func ordered_targets(model) {
+  let src = targets_for(model);
+  let healthy = [];
+  let halfopen = [];
+  let cooling = [];
+  let penalty = env_num("LUME_HALF_PENALTY", 5);
+  for (t in src) {
+    let pid = str(get(t, "provider_id", ""));
+    let p = int(get(t, "priority", 100));
+    if (!health.available(pid)) {
+      put(t, "_effprio", 999999);
+      push(cooling, t);
+    } else if (health.half_open(pid)) {
+      put(t, "_effprio", p + penalty);
+      push(halfopen, t);
+    } else {
+      put(t, "_effprio", p);
+      push(healthy, t);
+    }
+  }
+  let pool = [];
+  if (len(healthy) == 0 and len(halfopen) == 0 and len(cooling) > 0) {
+    // 全部熔断：挑 priority 最小的一个做探测（近似「最快恢复」）
+    let best = cooling[0];
+    for (t in cooling) {
+      if (int(get(t, "priority", 100)) < int(get(best, "priority", 100))) { best = t; }
+    }
+    push(pool, best);
+  } else {
+    for (t in healthy) { push(pool, t); }
+    for (t in halfopen) { push(pool, t); }
+  }
+  return sort_by_effprio(pool);
 }
 
 // 选第一个候选（等价 tsm-hub failover 排序后的首个 target）
@@ -92,6 +138,49 @@ export func to_request(ob, target) {
     }
   }
   return { url: base + "/chat/completions", headers: hdrs, body: stringify(body) };
+}
+
+// route target → 可直接调用的目标（含 provider base/key）
+func resolve(t) {
+  let pid = str(get(t, "provider_id", ""));
+  let pv = get(data.providers(), pid, null);
+  if (pv == null or !bool(get(pv, "enabled", false))) { return null; }
+  return {
+    provider_id: pid,
+    model: str(get(t, "model", "")),
+    base: base_of(pv),
+    key_env: str(get(pv, "key_env", "")),
+    priority: int(get(t, "priority", 100)),
+  };
+}
+
+// 非流式 failover：按健康排序逐候选调用，失败上报健康并切下一个。
+// 流式 failover 尚未实现（SSE 已写出部分无法撤回，与 tsm-hub 断流重试语义不同）。
+export func call_failover(ob, model) {
+  let ts = ordered_targets(model);
+  let attempts = 0;
+  let failed = [];
+  for (t in ts) {
+    let target = resolve(t);
+    if (target == null) { continue; }
+    let r = call(ob, target);
+    attempts = attempts + 1;
+    let code = int(get(r, "status", 0));
+    let pid = str(get(target, "provider_id", ""));
+    if (code >= 200 and code < 300) {
+      health.report_success(pid, 0);
+      put(r, "attempts", attempts);
+      put(r, "failover", attempts > 1);
+      return r;
+    }
+    health.report_failure(pid);
+    push(failed, pid + "=" + str(code));
+  }
+  return {
+    status: 502,
+    body: stringify({ error: "all candidates failed", failed: failed }),
+    attempts: attempts, failover: attempts > 1,
+  };
 }
 
 // 同步调用（影子验证用非流式）：返回 {status, body, model, provider_id}

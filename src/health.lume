@@ -1,0 +1,118 @@
+// src/health.lume — provider 健康状态机（对齐 tsm-hub internal/router/health.go）
+//
+//  SQLite 共享态（workers>1 多进程共用），字段语义对齐 Go 侧 Tracker：
+//    failures        连续失败计数（failureTTL 过期后惰性归零）
+//    down_until      熔断冷却到期 unix 秒（0 = 未熔断）
+//    last_fail/last_ok / throttle_until / latency_ms / requests / errors
+//
+//  语义：连续失败 failMax 次 → 摘除 + 冷却 cool 秒；从未成功过且失败达 deadMin
+//  后指数退避（封顶 1h）；成功即清零；冷却已过但未清零 down_until = 半开探测。
+
+let HEALTH_DB = env("EDGE_DB");
+if (HEALTH_DB == null or str(HEALTH_DB) == "") { HEALTH_DB = ".data/edge.db"; }
+
+func env_num(name, fallback) {
+  let v = env(name);
+  if (v == null or str(v) == "") { return fallback; }
+  let iv = try(() => int(str(v)));
+  if (iv.err == null) { return int(iv.ok); }
+  return fallback;
+}
+
+export func init_db() {
+  if (read_file(HEALTH_DB) == null) { write_file(HEALTH_DB, ""); }
+  sql_write(HEALTH_DB, "create table if not exists lume_health (" +
+    "provider_id text primary key, failures int, last_fail int, last_ok int, " +
+    "down_until int, throttle_until int, latency_ms int, requests int, errors int)");
+}
+
+func fail_max() { return env_num("LUME_FAIL_MAX", 3); }
+func cool_sec() { return env_num("LUME_COOL_SEC", 60); }
+func failure_ttl() { return env_num("LUME_FAILURE_TTL", 300); }
+func dead_min() { return env_num("LUME_DEAD_MIN", 5); }
+
+func row(pid) {
+  let rs = sql_query(HEALTH_DB, "select * from lume_health where provider_id = ?", [str(pid)]);
+  if (len(rs) > 0) { return rs[0]; }
+  return null;
+}
+
+func ensure(pid) {
+  if (row(pid) == null) {
+    sql_write(HEALTH_DB,
+      "insert into lume_health (provider_id,failures,last_fail,last_ok,down_until,throttle_until,latency_ms,requests,errors) " +
+      "values (?,0,0,0,0,0,0,0,0)", [str(pid)]);
+  }
+}
+
+// 惰性 TTL 衰减：最后一次失败超过 failureTTL 则视为 0（对齐 effectiveFailuresLocked）
+export func effective_failures(pid) {
+  let r = row(pid);
+  if (r == null) { return 0; }
+  let f = int(get(r, "failures", 0));
+  if (f <= 0) { return 0; }
+  let lf = int(get(r, "last_fail", 0));
+  if (lf > 0 and int(now()) - lf >= failure_ttl()) { return 0; }
+  return f;
+}
+
+// 可接客：未熔断或冷却已过
+export func available(pid) {
+  let r = row(pid);
+  if (r == null) { return true; }
+  let du = int(get(r, "down_until", 0));
+  return (du == 0 or int(now()) >= du);
+}
+
+// 半开：有有效失败计数，或曾熔断且冷却已过但未清零（探测中）
+export func half_open(pid) {
+  if (!available(pid)) { return false; }
+  if (effective_failures(pid) > 0) { return true; }
+  let r = row(pid);
+  if (r == null) { return false; }
+  return (int(get(r, "down_until", 0)) > 0);
+}
+
+export func report_success(pid, latency_ms) {
+  ensure(pid);
+  let ms = int(latency_ms);
+  let r = row(pid);
+  let base = int(get(r, "latency_ms", 0));
+  let ewma = ms;
+  if (base > 0) { ewma = (base * 7 + ms * 3) / 10; }
+  sql_write(HEALTH_DB,
+    "update lume_health set failures=0, down_until=0, throttle_until=0, last_ok=?, " +
+    "latency_ms=?, requests=requests+1 where provider_id=?",
+    [int(now()), ewma, str(pid)]);
+}
+
+export func report_failure(pid) {
+  ensure(pid);
+  let f = effective_failures(pid) + 1;
+  let ts = int(now());
+  let du = 0;
+  if (f >= fail_max()) {
+    let cool = cool_sec();
+    let r = row(pid);
+    let has_ok = int(get(r, "last_ok", 0)) > 0;
+    if (!has_ok and f >= dead_min()) {
+      let k = f - dead_min();
+      if (k > 6) { k = 6; }
+      let backoff = cool * (1 << k);
+      if (backoff > cool) { cool = backoff; }
+    }
+    du = ts + cool;
+  }
+  sql_write(HEALTH_DB,
+    "update lume_health set failures=?, last_fail=?, down_until=?, requests=requests+1, " +
+    "errors=errors+1 where provider_id=?",
+    [f, ts, du, str(pid)]);
+}
+
+// 调试/对账视图
+export func snapshot() {
+  init_db();
+  return sql_query(HEALTH_DB,
+    "select provider_id, failures, last_fail, last_ok, down_until, requests, errors, latency_ms " +
+    "from lume_health order by provider_id");
+}
