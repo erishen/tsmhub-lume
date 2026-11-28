@@ -1,0 +1,110 @@
+// src/router.lume — 产品化路由内核（从 tsm-hub 导入 17 路由 / 131 target）
+//
+// 语义对齐 tsm-hub router.go：显式路由全部 strategy=failover，
+// 按 target.priority 升序选候选（同优先级按 weight 粗排），
+// 当前只实现非流式选路 + 同步调用；流式 failover 与健康状态机尚未实现。
+//
+// ⚠️ 阶段 2 只用于影子验证（不切主路径），生产 /v1 仍经 tsm-hub 路由。
+
+import "routes_data.lume" as data;
+
+// 测试/影子可覆盖 provider base（如指向 mock），生产留空用配置里的真实端点。
+func base_of(pv) {
+  let override = env("LUME_ROUTER_BASE");
+  if (override != null and len(str(override)) > 0) { return str(override); }
+  return str(get(pv, "base", ""));
+}
+
+// 找精确路由，找不到用 model="" 兜底路由；返回 target 列表（未排序）
+func targets_for(model) {
+  let rs = data.routes();
+  let chosen = null;
+  for (r in rs) {
+    if (str(get(r, "model", "")) == str(model)) { chosen = r; break; }
+  }
+  if (chosen == null) {
+    for (r in rs) {
+      if (str(get(r, "model", "")) == "") { chosen = r; break; }
+    }
+  }
+  if (chosen == null) { return []; }
+  return get(chosen, "targets", []);
+}
+
+// 按 priority 升序返回候选（简单选择排序；Lume 列表无索引写，131 target 足够）
+export func ordered_targets(model) {
+  let src = targets_for(model);
+  let out = [];
+  let n = len(src);
+  for (i in range(n)) {
+    let best_i = -1;
+    let best_p = 999999;
+    for (j in range(n)) {
+      let t = src[j];
+      if (bool(get(t, "_used", false))) { continue; }
+      let p = int(get(t, "priority", 100));
+      if (p < best_p) { best_p = p; best_i = j; }
+    }
+    if (best_i < 0) { break; }
+    let t = src[best_i];
+    put(t, "_used", true);   // 原地标记（local copy of map reference）
+    push(out, t);
+  }
+  return out;
+}
+
+// 选第一个候选（等价 tsm-hub failover 排序后的首个 target）
+export func pick(model) {
+  let ts = ordered_targets(model);
+  if (len(ts) == 0) { return null; }
+  let t = ts[0];
+  let pid = str(get(t, "provider_id", ""));
+  let pv = get(data.providers(), pid, null);
+  if (pv == null or !bool(get(pv, "enabled", false))) { return null; }
+  return {
+    provider_id: pid,
+    model: str(get(t, "model", "")),
+    base: base_of(pv),
+    key_env: str(get(pv, "key_env", "")),
+    priority: int(get(t, "priority", 100)),
+  };
+}
+
+// OpenAI body → 目标候选的请求（model 替换为候选真实模型，注入 provider key）
+export func to_request(ob, target) {
+  let body = {};
+  for (k in keys(ob)) {
+    if (k == "model" or k == "stream") { continue; }
+    put(body, k, get(ob, k, null));
+  }
+  put(body, "model", str(get(target, "model", "")));
+
+  let base = str(get(target, "base", ""));
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let hdrs = { "Content-Type": "application/json" };
+  let env_name = str(get(target, "key_env", ""));
+  if (len(env_name) > 0) {
+    let key = env(env_name);   // env: 引用，Lume 可直接读 TSM_HUB_KEY_*
+    if (key != null and len(str(key)) > 0) {
+      put(hdrs, "Authorization", "Bearer " + str(key));
+    }
+  }
+  return { url: base + "/chat/completions", headers: hdrs, body: stringify(body) };
+}
+
+// 同步调用（影子验证用非流式）：返回 {status, body, model, provider_id}
+export func call(ob, target) {
+  let rq = to_request(ob, target);
+  let r = http_post(str(get(rq, "url", "")), {
+    headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
+    timeout: 30, allow_private: true,
+  });
+  return {
+    status: int(get(r, "status", 0)),
+    body: str(get(r, "body", "")),
+    provider_id: str(get(target, "provider_id", "")),
+    model: str(get(target, "model", "")),
+  };
+}

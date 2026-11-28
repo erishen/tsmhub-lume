@@ -34,7 +34,12 @@
 >   从 `tsm-hub:9070` 改为 Lume 自身 `127.0.0.1:18108/v1` —— agent LLM 调用经
 >   Lume 鉴权/计费/观测链路。端到端验证：`/react/api/chat` 调用后
 >   `edge_usage_obs`/`lume_usage`/`edge_audit` 各 +1。
-> - 步骤 2（待做）：产品化路由内核（17 路由/131 target + failover），纯 chat 切 Lume 自路由。
+> - 步骤 2（**已产品化并影子验证**，提交见下）：`src/router.lume` + `src/routes_data.lume`
+>   （由 `scripts/import_routes.py` 从 tsm-hub config.json 导入 15 provider/17 路由/131 target，
+>   只含 `env:` 引用不落明文密钥）；按 priority 升序选候选 + 兜底路由 + model 替换 + key 注入。
+>   影子模式 `SHADOW_PROTOCOL=lume-router` 端到端验证：选路→请求构造→响应解析全通，
+>   usage 1540/1540 一致（文本差异来自 mock 的 SSE/JSON 端点内容不同）。
+>   **未切主路径**；健康状态机/流式 failover/ITPM 预滤仍未实现。
 > - 步骤 3（待做）：lume-core 加 regex 内建 → fastpath 7 类规则 DSL 化。
 > - 步骤 4（可选）：lume-core 加 JS 内建替代 goja 插件/codegen（或放弃动态 codegen）。
 > - 步骤 5（待做）：框架层补 A2A peer / metrics；沙箱 `execute_code` 外部化为 MCP 服务。
