@@ -64,6 +64,12 @@
 >     验证：无凭据/坏签名 401、有效 derived 签名 200。当前无消费者指向 tsmhub-lume，
 >     配置后才成为可签名调用的能力节点。
 >   - 沙箱 `execute_code` 仍待外部化为 MCP 服务（最后 Go 依赖）。
+>
+> **生产部署（2026-11-28）**：用 `Dockerfile.cutover`（以旧镜像为 base，COPY 最新
+> `.lume` 源码，保留已编译 lume 0.15.0）重建并 `--force-recreate tsmhub-lume`，
+> 10 个模块全部上线。验证：六个新端点均 200（peer 无凭据 401 为预期 fail-closed）、
+> `/lume/metrics` 输出 `tsm_hub_*` family、端到端请求后 `lume_usage 1→3` /
+> `edge_usage_obs 1→2`。回滚：旧镜像 ID `sha256:5d08975c…`（tag 回即可）。
 > - 不可全量下线的硬约束：goja JS VM、Docker 沙箱、A2A peer 无等价 Lume 能力
 >   （详见能力分类）；在步骤 4-5 完成前 tsm-hub 必须保留为能力执行面。
 
