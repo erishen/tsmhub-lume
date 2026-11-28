@@ -33,11 +33,13 @@ services:
       # HTPASSWD_FILE=/app/.data/htpasswd（容器内路径）。留空 = 无认证。
       HTPASSWD_FILE: ${HTPASSWD_FILE:-}
       # lume agent（/react/api/chat）：OpenAI 兼容上游 = tsm-hub，Key 复用 TSM_CLIENT_KEY。
-      # LLM_API_URL 必须是完整的 /v1/chat/completions 端点（C 层直接 POST 这个 URL）；
-      # ROUTER_API_URL 单独给目录同步用 base（会拼 /v1/tools、/v1/tools/invoke）。
+      # LLM_API_URL 必须是完整的 /v1/chat/completions 端点（C 层直接 POST 这个 URL）。
+      # 阶段 4 配置打通：指向 Lume 自身 /v1 入口（而非 tsm-hub:9070），使 agent
+      # 的 LLM 调用也经过 Lume 的鉴权/计费/观测链路（DSL /v1 路由注入内部头后再
+      # 转发上游）。ROUTER_API_URL 同理指向自身，目录同步经 Lume /v1/tools。
       # LLM_API_KEY 留空 = 内置离线演示引擎（agent-httpd 在 C 层读取，不走 DSL env()）。
-      LLM_API_URL: ${LLM_API_URL:-http://tsm-hub:9070/v1/chat/completions}
-      ROUTER_API_URL: ${ROUTER_API_URL:-http://tsm-hub:9070/v1}
+      LLM_API_URL: ${LLM_API_URL:-http://127.0.0.1:18108/v1/chat/completions}
+      ROUTER_API_URL: ${ROUTER_API_URL:-http://127.0.0.1:18108/v1}
       LLM_MODEL: ${LLM_MODEL:-auto}
       # 可选：页面 model 覆盖白名单（逗号分隔，须与 tsm-hub 路由名逐字一致）。
       # 留空 = 不限制，由 tsm-hub 路由表和 Key 权限裁决。
