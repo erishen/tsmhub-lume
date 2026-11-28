@@ -226,10 +226,27 @@ SHADOW_PROTOCOL=anthropic SHADOW_UPSTREAM=http://127.0.0.1:18210/anthropic \
 SHADOW_AUTH=<upstream credential>   # optional; avoids env() name filtering
 ```
 
+Set `SHADOW_STREAM=1` to compare **SSE frame semantics** instead of only the final text.
+Frames from both sides are normalized to `{content, finish, usage}` and compared on four
+dimensions: `content`, `usage`, `finish_reason`, and the **event-type set** (`c`/`f`/`u`).
+The event set is granularity-independent — a 2-frame stream and a 4-frame stream still
+match if both carry content + finish + usage. Results land in `stream_rows` /
+`stream_totals`, including per-dimension matches so a mismatch pinpoints the cause.
+
+Reproduce a `match=1` (both sides identical) with the bundled fixture:
+
+```
+python3 poc/mock_shadow_match.py 18225 &
+TSM_BASE=http://127.0.0.1:18225 SHADOW_PROTOCOL=anthropic \
+SHADOW_UPSTREAM=http://127.0.0.1:18225/anthropic SHADOW_STREAM=1 ...
+→ GET /api/edge/shadow: stream_totals.all_matched = 1
+```
+
 > Off by default — with no env set there is **zero overhead** on the main path. This is a
 > *migration readiness signal*, not a second ledger: tsm-hub remains the only auth/billing
 > authority. To add another provider, drop a new adapter into `src/adapters/` exporting
-> `to_request` / `from_response` and register it in `src/shadow.lume`.
+> `to_request` / `from_response` (and `parse_frame` for stream mode) and register it in
+> `src/shadow.lume`.
 
 ## Write gate (lume-core)
 

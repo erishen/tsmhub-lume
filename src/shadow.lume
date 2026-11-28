@@ -19,12 +19,22 @@ import "adapters/cohere.lume" as cohere;
 import "adapters/bedrock.lume" as bedrock;
 import "adapters/sagemaker.lume" as sagemaker;
 
-let SHADOW_DB = ".data/edge.db";   // 与 edge 观测共用库，便于对账
+// 与 edge 观测共用同一个库，便于对账；必须跟随 EDGE_DB（否则测试/部署会把
+// 影子表写到默认路径，与观测表分离，且污染工作区）。
+let SHADOW_DB = env("EDGE_DB");
+if (SHADOW_DB == null or str(SHADOW_DB) == "") { SHADOW_DB = ".data/edge.db"; }
 let PROTO = env("SHADOW_PROTOCOL");
 let UPSTREAM = env("SHADOW_UPSTREAM");
+let STREAM = env("SHADOW_STREAM");   // "1"/"true" = 流式帧比对模式
 
 export func enabled() {
   return (PROTO != null and str(PROTO) != "" and UPSTREAM != null and str(UPSTREAM) != "");
+}
+
+func stream_mode() {
+  if (STREAM == null) { return false; }
+  let s = str(STREAM);
+  return (s == "1" or lower(s) == "true");
 }
 
 export func init_db() {
@@ -33,6 +43,61 @@ export func init_db() {
     "ts text, day text, protocol text, key_prefix text, model text, " +
     "main_content text, shadow_content text, main_tokens int, shadow_tokens int, " +
     "match int, note text)");
+  sql_write(SHADOW_DB, "create table if not exists shadow_stream_results (" +
+    "ts text, day text, protocol text, key_prefix text, model text, " +
+    "main_events text, shadow_events text, main_frames int, shadow_frames int, " +
+    "main_content text, shadow_content text, main_tokens int, shadow_tokens int, " +
+    "finish_main text, finish_shadow text, " +
+    "content_match int, usage_match int, finish_match int, events_match int, all_match int)");
+}
+
+// 把 SSE 文本按协议解析成归一化的帧序列。
+// event 序列把连续同类帧合并（c=content, f=finish, u=usage），
+// 因此不同分块粒度不影响语义序列比对。
+func parse_stream(acc, proto) {
+  // 事件类型用「集合」比对（固定顺序 c,f,u），而非帧序列：
+  // 不同协议的 usage 帧位置不同（Anthropic 在开头，OpenAI 在末尾），
+  // 严格顺序会误报；集合相同即证明两类流都含 content/finish/usage 语义。
+  let seen = { c: false, f: false, u: false };
+  let content = "";
+  let finish = "";
+  let pt = 0;
+  let ct = 0;
+  let frames = 0;
+  for (ln in split(acc, "\n")) {
+    let l = trim(str(ln));
+    if (substr(l, 0, 5) != "data:") { continue; }
+    let payload = trim(substr(l, 5, len(l) - 5));
+    if (payload == "[DONE]" or len(payload) == 0) { continue; }
+    let pj = try(() => json(payload));
+    if (pj.err != null) { continue; }
+    frames = frames + 1;
+    let f = openai.parse_frame(pj.ok);
+    if (proto == "anthropic") { f = anthropic.parse_frame(pj.ok); }
+    else if (proto == "gemini") { f = gemini.parse_frame(pj.ok); }
+    else if (proto == "cohere") { f = cohere.parse_frame(pj.ok); }
+    let txt = str(get(f, "content", ""));
+    let fr = str(get(f, "finish", ""));
+    let u = get(f, "usage", null);
+    if (len(txt) > 0) { put(seen, "c", true); content = content + txt; }
+    if (len(fr) > 0) { put(seen, "f", true); finish = fr; }
+    if (u != null) {
+      put(seen, "u", true);
+      // 兼容 OpenAI(prompt/completion) 与 Anthropic(input/output) 字段名
+      let up = int(get(u, "prompt_tokens", get(u, "input_tokens", 0)));
+      let uc = int(get(u, "completion_tokens", get(u, "output_tokens", 0)));
+      if (up > pt) { pt = up; }
+      if (uc > ct) { ct = uc; }
+    }
+  }
+  if (finish == "STOP" or finish == "end_turn" or finish == "COMPLETE") { finish = "stop"; }
+  if (finish == "MAX_TOKENS" or finish == "max_tokens") { finish = "length"; }
+  let events = "";
+  if (bool(get(seen, "c", false))) { events = events + "c"; }
+  if (bool(get(seen, "f", false))) { events = events + "f"; }
+  if (bool(get(seen, "u", false))) { events = events + "u"; }
+  return { events: events, content: content, finish: finish, frames: frames,
+           usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct } };
 }
 
 // 同步发起影子请求，把中性响应结构放进 st（每请求独立 map）。
@@ -59,6 +124,14 @@ export func prepare(req, st) {
     return;
   }
 
+  // 流式比对模式：把影子请求也改成 stream:true，拿到完整 SSE 后逐帧解析
+  if (stream_mode()) {
+    let rb = try(() => json(str(get(rq, "body", "{}"))));
+    if (rb.err == null) {
+      put(rb.ok, "stream", true);
+      put(rq, "body", stringify(rb.ok));
+    }
+  }
   let r = http_post(str(get(rq, "url", "")), {
     headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
     timeout: 30, allow_private: true,
@@ -78,7 +151,10 @@ export func prepare(req, st) {
   else if (proto == "cohere") { result = cohere.from_response(raw, model); }
   else if (proto == "bedrock") { result = bedrock.from_response(raw, model); }
   else if (proto == "sagemaker") { result = sagemaker.from_response(raw, model); }
-  if (result != null) {
+  if (stream_mode()) {
+    put(st, "shadow_stream", parse_stream(str(get(r, "body", "")), proto));
+    put(st, "shadow_proto", proto);
+  } else if (result != null) {
     put(st, "shadow", result);
     put(st, "shadow_proto", proto);
   }
@@ -118,6 +194,43 @@ func parse_main(acc) {
 export func compare(st) {
   if (not enabled()) { return; }
   if (bool(get(st, "compared", false))) { return; }
+
+  // ── 流式帧比对：主/影子 SSE 都归一成事件序列，比对语义而非分块粒度 ──
+  if (stream_mode()) {
+    let ss = get(st, "shadow_stream", null);
+    if (ss == null) { return; }
+    let acc = str(get(st, "buf", ""));
+    if (!contains(acc, "[DONE]")) { return; }
+    put(st, "compared", true);
+    let ms = parse_stream(acc, "openai");
+    let mc = str(get(ms, "content", ""));
+    let sc = str(get(ss, "content", ""));
+    let cm = (mc == sc);
+    let mt = int(get(get(ms, "usage", {}), "total_tokens", 0));
+    let stt = int(get(get(ss, "usage", {}), "total_tokens", 0));
+    let cu = (mt == stt);
+    let mf = str(get(ms, "finish", ""));
+    let sf = str(get(ss, "finish", ""));
+    let cf = (mf == sf);
+    let me = str(get(ms, "events", ""));
+    let se = str(get(ss, "events", ""));
+    let ce = (me == se);
+    let all = (cm and cu and cf and ce);
+    let ts = strftime("%Y-%m-%dT%H:%M:%SZ", now());
+    sql_write(SHADOW_DB,
+      "insert into shadow_stream_results " +
+      "(ts,day,protocol,key_prefix,model,main_events,shadow_events,main_frames,shadow_frames," +
+      "main_content,shadow_content,main_tokens,shadow_tokens,finish_main,finish_shadow," +
+      "content_match,usage_match,finish_match,events_match,all_match) " +
+      "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [ts, substr(ts, 0, 10), str(get(st, "shadow_proto", "")),
+       str(get(st, "key_prefix", "")), str(get(st, "model", "")),
+       me, se, int(get(ms, "frames", 0)), int(get(ss, "frames", 0)),
+       substr(mc, 0, 200), substr(sc, 0, 200), mt, stt, mf, sf,
+       cm ? 1 : 0, cu ? 1 : 0, cf ? 1 : 0, ce ? 1 : 0, all ? 1 : 0]);
+    return;
+  }
+
   let sh = get(st, "shadow", null);
   if (sh == null) { return; }
   let main = parse_main(str(get(st, "buf", "")));
@@ -155,5 +268,16 @@ export func results(days) {
     "from shadow_results order by ts desc limit " + str(n));
   let totals = sql_query(SHADOW_DB,
     "select count(*) n, sum(match) matched from shadow_results");
-  return { rows: rows, totals: totals };
+  let stream_rows = sql_query(SHADOW_DB,
+    "select ts, protocol, model, main_events, shadow_events, main_frames, shadow_frames, " +
+    "substr(main_content,1,120) main_content, substr(shadow_content,1,120) shadow_content, " +
+    "main_tokens, shadow_tokens, finish_main, finish_shadow, " +
+    "content_match, usage_match, finish_match, events_match, all_match " +
+    "from shadow_stream_results order by ts desc limit " + str(n));
+  let stream_totals = sql_query(SHADOW_DB,
+    "select count(*) n, sum(all_match) all_matched, sum(content_match) content_matched, " +
+    "sum(usage_match) usage_matched, sum(finish_match) finish_matched, " +
+    "sum(events_match) events_matched from shadow_stream_results");
+  return { rows: rows, totals: totals,
+           stream_rows: stream_rows, stream_totals: stream_totals };
 }

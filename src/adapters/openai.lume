@@ -19,6 +19,18 @@ export func to_request(ob, upstream_base) {
   return { url: base + "/chat/completions", headers: hdrs, body: stringify(out) };
 }
 
+// 流式帧归一：OpenAI delta SSE 的每帧 → {event,content,finish,usage}
+export func parse_frame(ob) {
+  let ch = get(get(ob, "choices", []), 0, {});
+  let d = get(ch, "delta", {});
+  let txt = str(get(d, "content", ""));
+  let fr = str(get(ch, "finish_reason", ""));
+  let u = get(ob, "usage", null);
+  // 一帧可能同时含 finish 和 usage（OpenAI 末尾帧），全部字段都返回，
+  // 由 shadow.parse_stream 统一判定事件类型，避免丢失 usage。
+  return { content: txt, finish: fr, usage: u };
+}
+
 export func from_response(raw, model) {
   let j = try(() => json(str(raw)));
   if (j.err != null) { return null; }

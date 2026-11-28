@@ -45,6 +45,22 @@ export func to_request(ob, upstream_base) {
   return { url: base + "/v2/chat", headers: hdrs, body: stringify(out) };
 }
 
+// 流式帧归一：Cohere 事件型 SSE → {event,content,finish,usage}
+export func parse_frame(ob) {
+  let ty = str(get(ob, "type", ""));
+  if (ty == "text-generation") {
+    return { event: "c", content: str(get(ob, "text", "")), finish: "", usage: null };
+  }
+  if (ty == "stream-end") {
+    let tokens = get(get(get(ob, "response", {}), "meta", {}), "tokens", {});
+    return { event: "f", content: "", finish: str(get(ob, "finish_reason", "")), usage: {
+      prompt_tokens: int(get(tokens, "input_tokens", 0)),
+      completion_tokens: int(get(tokens, "output_tokens", 0)),
+    } };
+  }
+  return { event: "", content: "", finish: "", usage: null };
+}
+
 export func from_response(raw, model) {
   let j = try(() => json(str(raw)));
   if (j.err != null) { return null; }

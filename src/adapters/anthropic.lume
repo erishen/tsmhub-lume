@@ -39,6 +39,28 @@ export func to_request(ob, upstream_base) {
 }
 
 // Anthropic 非流式响应 → 比对用的中性结构（content / finish / usage）
+// 流式帧归一：Anthropic SSE 事件 → {event,content,finish,usage}
+export func parse_frame(ob) {
+  let ty = str(get(ob, "type", ""));
+  if (ty == "content_block_delta") {
+    return { event: "c", content: str(get(get(ob, "delta", {}), "text", "")),
+             finish: "", usage: null };
+  }
+  if (ty == "message_delta") {
+    let u = get(ob, "usage", null);
+    if (u != null) {
+      put(u, "prompt_tokens", 0);  // output_tokens only here; caller merges
+    }
+    return { event: "f", content: "",
+             finish: str(get(get(ob, "delta", {}), "stop_reason", "")), usage: u };
+  }
+  if (ty == "message_start") {
+    let u = get(get(ob, "message", {}), "usage", null);
+    return { event: "u", content: "", finish: "", usage: u };
+  }
+  return { event: "", content: "", finish: "", usage: null };
+}
+
 export func from_response(raw, model) {
   let j = try(() => json(str(raw)));
   if (j.err != null) { return null; }
@@ -51,9 +73,12 @@ export func from_response(raw, model) {
   let u = get(r, "usage", {});
   let pt = int(get(u, "input_tokens", 0));
   let ct = int(get(u, "output_tokens", 0));
+  let fr = str(get(r, "stop_reason", "end_turn"));
+  let finish = "stop";
+  if (fr == "max_tokens") { finish = "length"; }
   return {
     content: text,
-    finish_reason: str(get(r, "stop_reason", "end_turn")),
+    finish_reason: finish,
     usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
   };
 }
