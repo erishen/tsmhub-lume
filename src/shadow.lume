@@ -17,6 +17,7 @@ import "adapters/openai.lume" as openai;
 import "adapters/azure.lume" as azure;
 import "adapters/cohere.lume" as cohere;
 import "router.lume" as router;
+import "fastpath.lume" as fastpath;
 // 注意：bedrock.lume / sagemaker.lume 依赖 hex_decode（lume 0.15.0 内建）。
 // 容器锁定 lume v0.14.2，静态 import 会让 typecheck 失败（undefined variable）。
 // 它们保留在 src/adapters/ 供宿主 0.15.0 单独使用，暂不在主线注册。
@@ -112,6 +113,16 @@ export func prepare(req, st) {
   if (pj.err != null) { return; }
   let ob = pj.ok;
   let proto = str(PROTO);
+  // 本地快路径：不发起 HTTP，直接由 Lume fastpath 生成答案（与主路径 tsm-hub 的
+  // fastpath 结果比对）。未命中时 st.shadow 为空，compare 自动跳过。
+  if (proto == "lume-fastpath") {
+    let ans = fastpath.reply(ob);
+    if (ans != null) {
+      put(st, "shadow", ans);
+      put(st, "shadow_proto", proto);
+    }
+    return;
+  }
   let rq = null;
   if (proto == "anthropic") { rq = anthropic.to_request(ob, str(UPSTREAM)); }
   else if (proto == "gemini") { rq = gemini.to_request(ob, str(UPSTREAM)); }

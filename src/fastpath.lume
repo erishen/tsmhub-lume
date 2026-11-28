@@ -1,0 +1,62 @@
+// src/fastpath.lume — tsm-hub fastpath 的 Lume DSL 实现（第一步：热插件 + 时间）
+//
+// 当前覆盖 tsm-hub data/fastpath_plugins/ 中近期实际命中的两个 gen_*.js：
+//   gen_d602c09423: 纯问候 hi/hey/hello/你好/嗨 → 固定回复
+//   gen_ff5ed957d5: "count N to M" → 从 N 到 M 共几个数
+// 另加内置「现在几点/当前时间」。算术/统计/单位/日期/进制/字数与动态 codegen
+// 尚未实现（见 docs/cutover-plan.md 步骤 3）。
+//
+// POSIX ERE：用 [0-9] 而非 \d，用 lower() 代替 (?i)；regex(pat,text) 返回
+// [{text,index,groups}]，groups 为捕获组字符串列表。
+
+func last_user_text(ob) {
+  let msgs = get(ob, "messages", []);
+  let n = len(msgs);
+  if (n == 0) { return ""; }
+  // 从最后往前找 user 角色（与 tsm-hub 取最后一条消息语义一致）
+  for (i in range(n)) {
+    let m = msgs[n - 1 - i];
+    if (str(get(m, "role", "")) == "user") { return str(get(m, "content", "")); }
+  }
+  return str(get(msgs[n - 1], "content", ""));
+}
+
+// 命中返回中性结构 {content, finish_reason, method, usage}；未命中返回 null。
+export func reply(ob) {
+  let text = trim(last_user_text(ob));
+  let low = lower(text);
+  let greeting = "你好！很高兴见到你。有什么我可以帮你的吗？";
+
+  // 插件 gen_d602c09423：纯英文问候（正则锚定整串）
+  let g = regex("^(hi|hey|hii?|hello)$", low);
+  if (len(g) > 0) { return { content: greeting, finish_reason: "stop", method: "greeting", usage: null }; }
+
+  // 中文问候（插件里的 /^你好|嗨$/ 实际是「以你好开头」或「以嗨结尾」，按整串处理更保守）
+  let z = regex("^(你好|嗨)$", text);
+  if (len(z) > 0) { return { content: greeting, finish_reason: "stop", method: "greeting", usage: null }; }
+
+  // 插件 gen_ff5ed957d5：count N to M（两个独立模式，避免 POSIX ERE 可选组截断）
+  //   POSIX regexec 在某个捕获组未匹配(rm_so=-1)时停止填充后续组，
+  //   所以 "(from )?" 会让后面的 N/M 组丢失。
+  let c = regex("count ([0-9]+) to ([0-9]+)", low);
+  if (len(c) == 0) { c = regex("count from ([0-9]+) to ([0-9]+)", low); }
+  if (len(c) > 0) {
+    let groups = get(c[0], "groups", []);
+    let a = int(get(groups, 0, 0));
+    let b = int(get(groups, 1, a));
+    if (a > 0 and b >= a) {
+      let n = b - a + 1;
+      return { content: "从 " + str(a) + " 到 " + str(b) + " 一共有 " + str(n) + " 个数。",
+               finish_reason: "stop", method: "count", usage: null };
+    }
+  }
+
+  // 内置：当前时间（北京时间近似用 UTC+8，日期时间来自 strftime）
+  let tm = regex("现在几点|几点了|当前时间|现在时间|什么时间|what is time|current time", low);
+  if (len(tm) > 0) {
+    let d = strftime("%Y-%m-%d %H:%M:%S", now());
+    return { content: "现在是 " + d + "。", finish_reason: "stop", method: "time", usage: null };
+  }
+
+  return null;
+}

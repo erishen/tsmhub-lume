@@ -40,7 +40,12 @@
 >   影子模式 `SHADOW_PROTOCOL=lume-router` 端到端验证：选路→请求构造→响应解析全通，
 >   usage 1540/1540 一致（文本差异来自 mock 的 SSE/JSON 端点内容不同）。
 >   **未切主路径**；健康状态机/流式 failover/ITPM 预滤仍未实现。
-> - 步骤 3（待做）：lume-core 加 regex 内建 → fastpath 7 类规则 DSL 化。
+> - 步骤 3（**部分完成**，提交见下）：核实 Lume **已有** `regex`/`str_match` 内建
+>   （POSIX ERE findall → `[{text,index,groups}]`），无需改 lume-core。
+>   `src/fastpath.lume` 已实现近期 100% 命中的两个热插件（hi/hey/你好 问候、
+>   count N to M）+ 当前时间；POSIX ERE 可选组会截断捕获，已改为独立模式。
+>   影子模式 `SHADOW_PROTOCOL=lume-fastpath` 对拍：`match=1`（字节一致）。
+>   算术/统计/单位/日期/进制/字数与动态 codegen 仍未实现。
 > - 步骤 4（可选）：lume-core 加 JS 内建替代 goja 插件/codegen（或放弃动态 codegen）。
 > - 步骤 5（待做）：框架层补 A2A peer / metrics；沙箱 `execute_code` 外部化为 MCP 服务。
 > - 不可全量下线的硬约束：goja JS VM、Docker 沙箱、A2A peer 无等价 Lume 能力
