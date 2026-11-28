@@ -1,0 +1,59 @@
+// src/adapters/anthropic.lume — OpenAI ↔ Anthropic Messages API 适配器
+// 从 poc/route-poc.lume 产品化。只做协议形状转换，不鉴权、不计费。
+// 影子比对时用 SHADOW_AUTH（避免 env() 对含 KEY/TOKEN 的名字屏蔽）。
+
+export func to_request(ob, upstream_base) {
+  let messages = [];
+  let system = "";
+  for (m in get(ob, "messages", [])) {
+    let role = str(get(m, "role", "user"));
+    let content = str(get(m, "content", ""));
+    if (role == "system") { system = content; }
+    else {
+      let ar = "user";
+      if (role == "assistant") { ar = "assistant"; }
+      push(messages, { role: ar, content: content });
+    }
+  }
+  let out = {
+    model: str(get(ob, "model", "")),
+    messages: messages,
+    max_tokens: int(get(ob, "max_tokens", 1024)),
+  };
+  if (len(system) > 0) { put(out, "system", system); }
+  // 影子请求强制非流式：比对只需要最终 content/usage，不需要 SSE 流
+
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let hdrs = {
+    "Content-Type": "application/json",
+    "anthropic-version": "2023-06-01",
+  };
+  let auth = env("SHADOW_AUTH");
+  if (auth != null and len(str(auth)) > 0) {
+    put(hdrs, "x-api-key", str(auth));
+  }
+  return { url: base + "/v1/messages", headers: hdrs, body: stringify(out) };
+}
+
+// Anthropic 非流式响应 → 比对用的中性结构（content / finish / usage）
+export func from_response(raw, model) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let blocks = get(r, "content", []);
+  let text = "";
+  for (b in blocks) {
+    if (str(get(b, "type", "")) == "text") { text = text + str(get(b, "text", "")); }
+  }
+  let u = get(r, "usage", {});
+  let pt = int(get(u, "input_tokens", 0));
+  let ct = int(get(u, "output_tokens", 0));
+  return {
+    content: text,
+    finish_reason: str(get(r, "stop_reason", "end_turn")),
+    usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
+  };
+}

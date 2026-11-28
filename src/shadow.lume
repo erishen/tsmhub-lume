@@ -1,0 +1,141 @@
+// src/shadow.lume —— 影子流量比对框架（默认关闭，零主路径风险）
+//
+// ⚠️ 职责边界：
+//   - 主路径（客户端拿到的响应）始终由 tsm-hub 产生，Lume 原样透传，不改一个字节。
+//   - 影子路径只做「协议适配正确性」比对：把同一 OpenAI 请求用 Lume 适配器转成
+//     目标协议 → 发到影子上游 → 转回中性结构 → 与主响应比对，结果落**独立表**。
+//   - 不鉴权、不计费、不限流；tsm-hub 仍是唯一权威。比对结果仅供迁移前评估。
+//
+// 开启方式（env，均未设置时完全不工作，主路径零开销）：
+//   SHADOW_PROTOCOL=anthropic|gemini
+//   SHADOW_UPSTREAM=http://127.0.0.1:18210/anthropic   （适配器会拼 /v1/messages 等）
+//   SHADOW_AUTH=<上游凭据，可选>
+
+import "adapters/anthropic.lume" as anthropic;
+import "adapters/gemini.lume" as gemini;
+
+let SHADOW_DB = ".data/edge.db";   // 与 edge 观测共用库，便于对账
+let PROTO = env("SHADOW_PROTOCOL");
+let UPSTREAM = env("SHADOW_UPSTREAM");
+
+export func enabled() {
+  return (PROTO != null and str(PROTO) != "" and UPSTREAM != null and str(UPSTREAM) != "");
+}
+
+export func init_db() {
+  if (read_file(SHADOW_DB) == null) { write_file(SHADOW_DB, ""); }
+  sql_write(SHADOW_DB, "create table if not exists shadow_results (" +
+    "ts text, day text, protocol text, key_prefix text, model text, " +
+    "main_content text, shadow_content text, main_tokens int, shadow_tokens int, " +
+    "match int, note text)");
+}
+
+// 同步发起影子请求，把中性响应结构放进 st（每请求独立 map）。
+// 注意：这会在主响应首字节前阻塞；影子默认关闭，生产零影响。
+export func prepare(req, st) {
+  if (not enabled()) { return; }
+  let b = get(req, "body", null);
+  if (b == null) { return; }
+  let pj = try(() => json(str(b)));
+  if (pj.err != null) { return; }
+  let ob = pj.ok;
+  let proto = str(PROTO);
+  let rq = null;
+  if (proto == "anthropic") { rq = anthropic.to_request(ob, str(UPSTREAM)); }
+  else if (proto == "gemini") { rq = gemini.to_request(ob, str(UPSTREAM)); }
+  else { return; }
+
+  let r = http_post(str(get(rq, "url", "")), {
+    headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
+    timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  if (code < 200 or code >= 300) {
+    put(st, "shadow_note", "shadow http " + str(code));
+    return;
+  }
+  let result = null;
+  if (proto == "anthropic") {
+    result = anthropic.from_response(str(get(r, "body", "")), str(get(ob, "model", "")));
+  } else if (proto == "gemini") {
+    result = gemini.from_response(str(get(r, "body", "")), str(get(ob, "model", "")));
+  }
+  if (result != null) {
+    put(st, "shadow", result);
+    put(st, "shadow_proto", proto);
+  }
+}
+
+// 从累积的主响应（SSE 或 JSON）里取 content + usage。
+func parse_main(acc) {
+  if (contains(acc, "[DONE]")) {
+    let text = "";
+    let usage = null;
+    let lines = split(acc, "\n");
+    for (ln in lines) {
+      let l = trim(str(ln));
+      if (substr(l, 0, 5) != "data:") { continue; }
+      let payload = trim(substr(l, 5, len(l) - 5));
+      if (payload == "[DONE]") { continue; }
+      let pj = try(() => json(payload));
+      if (pj.err != null) { continue; }
+      let ch = get(get(get(pj.ok, "choices", []), 0, {}), "delta", {});
+      let d = str(get(ch, "content", ""));
+      if (len(d) > 0) { text = text + d; }
+      let u = get(pj.ok, "usage", null);
+      if (u != null) { usage = u; }
+    }
+    return { content: text, usage: usage };
+  }
+  let j = try(() => json(acc));
+  if (j.err == null) {
+    let ch = get(get(j.ok, "choices", []), 0, {});
+    return { content: str(get(get(ch, "message", {}), "content", "")),
+             usage: get(j.ok, "usage", null) };
+  }
+  return null;
+}
+
+// 每个块调用；主响应完整时比对一次并记录（compared 标记去重）。
+export func compare(st) {
+  if (not enabled()) { return; }
+  if (bool(get(st, "compared", false))) { return; }
+  let sh = get(st, "shadow", null);
+  if (sh == null) { return; }
+  let main = parse_main(str(get(st, "buf", "")));
+  if (main == null) { return; }
+  put(st, "compared", true);
+
+  let mc = str(get(main, "content", ""));
+  let sc = str(get(sh, "content", ""));
+  let mu = get(main, "usage", null);
+  let su = get(sh, "usage", null);
+  let mt = 0;
+  let stt = 0;
+  if (mu != null) { mt = int(get(mu, "total_tokens", 0)); }
+  if (su != null) { stt = int(get(su, "total_tokens", 0)); }
+  let ok = (mc == sc and mt == stt);
+  let note = str(get(st, "shadow_note", ""));
+  let ts = strftime("%Y-%m-%dT%H:%M:%SZ", now());
+  sql_write(SHADOW_DB,
+    "insert into shadow_results " +
+    "(ts,day,protocol,key_prefix,model,main_content,shadow_content,main_tokens,shadow_tokens,match,note) " +
+    "values (?,?,?,?,?,?,?,?,?,?,?)",
+    [ts, substr(ts, 0, 10), str(get(st, "shadow_proto", "")),
+     str(get(st, "key_prefix", "")), str(get(st, "model", "")),
+     substr(mc, 0, 200), substr(sc, 0, 200), mt, stt, ok ? 1 : 0, note]);
+}
+
+// 查询比对结果（供评估迁移 readiness）
+export func results(days) {
+  init_db();
+  let n = int(days);
+  if (n < 1 or n > 90) { n = 7; }
+  let rows = sql_query(SHADOW_DB,
+    "select ts, protocol, model, substr(main_content,1,120) main_content, " +
+    "substr(shadow_content,1,120) shadow_content, main_tokens, shadow_tokens, match, note " +
+    "from shadow_results order by ts desc limit " + str(n));
+  let totals = sql_query(SHADOW_DB,
+    "select count(*) n, sum(match) matched from shadow_results");
+  return { rows: rows, totals: totals };
+}

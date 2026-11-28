@@ -1,0 +1,64 @@
+// src/adapters/gemini.lume — OpenAI ↔ Google Gemini generateContent 适配器
+// 从 poc/gemini-poc.lume 产品化。只做协议形状转换，不鉴权、不计费。
+
+export func to_request(ob, upstream_base) {
+  let contents = [];
+  let sys_parts = [];
+  for (m in get(ob, "messages", [])) {
+    let role = str(get(m, "role", "user"));
+    let content = str(get(m, "content", ""));
+    if (role == "system") { push(sys_parts, { text: content }); }
+    else {
+      let gr = "user";
+      if (role == "assistant") { gr = "model"; }
+      push(contents, { role: gr, parts: [{ text: content }] });
+    }
+  }
+  let out = { contents: contents };
+  if (len(sys_parts) > 0) { put(out, "systemInstruction", { parts: sys_parts }); }
+  let gc = {};
+  let mt = get(ob, "max_tokens", null);
+  if (mt != null) { put(gc, "maxOutputTokens", int(mt)); }
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(gc, "temperature", t); }
+  if (len(keys(gc)) > 0) { put(out, "generationConfig", gc); }
+
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let hdrs = { "Content-Type": "application/json" };
+  let auth = env("SHADOW_AUTH");
+  if (auth != null and len(str(auth)) > 0) { put(hdrs, "x-goog-api-key", str(auth)); }
+  let model = str(get(ob, "model", ""));
+  return {
+    url: base + "/v1beta/models/" + model + ":generateContent",
+    headers: hdrs,
+    body: stringify(out),
+  };
+}
+
+// Gemini 非流式响应 → 比对用的中性结构
+export func from_response(raw, model) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let cands = get(r, "candidates", []);
+  let text = "";
+  let finish = "stop";
+  if (len(cands) > 0) {
+    let parts = get(get(cands[0], "content", {}), "parts", []);
+    if (len(parts) > 0) { text = str(get(parts[0], "text", "")); }
+    let fr = str(get(cands[0], "finishReason", "STOP"));
+    if (fr == "MAX_TOKENS") { finish = "length"; }
+  }
+  let um = get(r, "usageMetadata", {});
+  let pt = int(get(um, "promptTokenCount", 0));
+  let ct = int(get(um, "candidatesTokenCount", 0));
+  return {
+    content: text,
+    finish_reason: finish,
+    usage: { prompt_tokens: pt, completion_tokens: ct,
+             total_tokens: int(get(um, "totalTokenCount", pt + ct)) },
+  };
+}

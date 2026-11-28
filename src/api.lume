@@ -15,6 +15,7 @@
 // 观测钩子（observation only）：tsm-hub 仍是唯一鉴权/计费权威，这里只在
 // 流式响应尾部解析 usage 写入独立观测表，用于与上游对账。不计费、不限流。
 import "edge.lume" as edge;
+import "shadow.lume" as shadow;
 
 export func base() {
   let b = env("TSM_BASE");
@@ -225,9 +226,16 @@ export func client_stream(method, req) {
     let bj = try(() => json(str(b)));
     if (bj.err == null) { put(st, "model", str(get(bj.ok, "model", ""))); }
   }
+  // 影子比对（默认关闭）：只在 SHADOW_PROTOCOL/SHADOW_UPSTREAM 都设置时，
+  // 同步发一份适配后的影子请求；主响应仍完全由 tsm-hub 决定。
+  if (method == "POST" and shadow.enabled()) { shadow.prepare(req, st); }
   let m = {
     url: base() + path, method: method, timeout: 300, allow_private: true,
-    on_chunk: func(chunk) { return edge.observe_chunk(st, chunk); },
+    on_chunk: func(chunk) {
+      edge.observe_chunk(st, chunk);
+      shadow.compare(st);
+      return chunk;  // 主响应一个字节都不改
+    },
   };
   put(m, "headers", { "Accept": "application/json", "Authorization": "Bearer " + auth });
   if (b != null) { put(m, "body", str(b)); }

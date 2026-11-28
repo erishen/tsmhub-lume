@@ -208,6 +208,27 @@ GET /api/edge/usage?days=7
 > On the locked lume v0.14.2 the unknown `on_chunk` envelope field is ignored, so this
 > degrades to "no observation data" without changing any behavior — CI is unaffected.
 
+## Shadow protocol comparison (stage 2, opt-in)
+
+Set `SHADOW_PROTOCOL` and `SHADOW_UPSTREAM` to run an out-of-band adapter check on
+`POST /v1/*`:
+
+- The **main response still comes from tsm-hub**, byte-identical to the client.
+- Lume converts the same request with a productized adapter (`src/adapters/anthropic.lume`
+  or `src/adapters/gemini.lume`), sends a **forced non-streaming** shadow request, converts
+  the response back, and compares final `content` / `usage` against the main response.
+- Results: `GET /api/edge/shadow?days=7` → `{ rows, totals }` (recorded in `.data/edge.db`).
+
+```
+SHADOW_PROTOCOL=anthropic SHADOW_UPSTREAM=http://127.0.0.1:18210/anthropic \
+SHADOW_AUTH=<upstream credential>   # optional; avoids env() name filtering
+```
+
+> Off by default — with no env set there is **zero overhead** on the main path. This is a
+> *migration readiness signal*, not a second ledger: tsm-hub remains the only auth/billing
+> authority. To add another provider, drop a new adapter into `src/adapters/` exporting
+> `to_request` / `from_response` and register it in `src/shadow.lume`.
+
 ## Write gate (lume-core)
 
 `src/guard.lume` imports `vendor/lume-core/lib/approval.lume` and uses its **separation-of-duties (SoD)** model. Actions are **mutually exclusive** (not a hierarchy): an executor cannot approve, and a final approver does not execute directly.
