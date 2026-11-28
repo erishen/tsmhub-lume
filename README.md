@@ -214,9 +214,11 @@ Set `SHADOW_PROTOCOL` and `SHADOW_UPSTREAM` to run an out-of-band adapter check 
 `POST /v1/*`:
 
 - The **main response still comes from tsm-hub**, byte-identical to the client.
-- Lume converts the same request with a productized adapter (`src/adapters/anthropic.lume`
-  or `src/adapters/gemini.lume`), sends a **forced non-streaming** shadow request, converts
-  the response back, and compares final `content` / `usage` against the main response.
+- Lume converts the same request with a productized adapter in `src/adapters/` — all 7
+  protocol families are registered: `openai`, `anthropic`, `gemini`, `azure`, `cohere`,
+  `bedrock` (SigV4), `sagemaker` (SigV4 + model-specific payload). It sends a **forced
+  non-streaming** shadow request, converts the response back, and compares final
+  `content` / `usage` against the main response.
 - Results: `GET /api/edge/shadow?days=7` → `{ rows, totals }` (recorded in `.data/edge.db`).
 
 ```

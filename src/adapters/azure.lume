@@ -1,0 +1,48 @@
+// src/adapters/azure.lume — Azure OpenAI 适配器（api-key + deployment + api-version）
+// 从 poc/azure-poc.lume 产品化。影子请求强制非流式。
+
+export func to_request(ob, upstream_base) {
+  let msgs = get(ob, "messages", []);
+  let user_text = "";
+  if (len(msgs) > 0) { user_text = str(get(msgs[len(msgs) - 1], "content", "")); }
+  let body = {};
+  for (k in keys(ob)) {
+    if (k == "model" or k == "stream") { continue; }
+    put(body, k, get(ob, k, null));
+  }
+  // 真实 Azure 用 deployment 名；PoC 映射表与 azure-poc.lume 一致。
+  let model = str(get(ob, "model", ""));
+  let dep = model;
+  if (model == "gpt-4o") { dep = "gpt4o-deploy"; }
+  else if (model == "gpt-4o-mini") { dep = "gpt4omini-deploy"; }
+  else if (model == "gpt-35-turbo") { dep = "gpt35-dep"; }
+  let apiver = env("SHADOW_APIVER");
+  if (apiver == null or str(apiver) == "") { apiver = "2024-10-21"; }
+
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let hdrs = { "Content-Type": "application/json" };
+  let auth = env("SHADOW_AUTH");
+  if (auth != null and len(str(auth)) > 0) { put(hdrs, "api-key", str(auth)); }
+  let url = base + "/openai/deployments/" + dep + "/chat/completions?api-version=" + str(apiver);
+  return { url: url, headers: hdrs, body: stringify(body) };
+}
+
+export func from_response(raw, model) {
+  // Azure 响应形状与 OpenAI 一致
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let ch = get(get(r, "choices", []), 0, {});
+  let u = get(r, "usage", {});
+  let pt = int(get(u, "prompt_tokens", 0));
+  let ct = int(get(u, "completion_tokens", 0));
+  return {
+    content: str(get(get(ch, "message", {}), "content", "")),
+    finish_reason: str(get(ch, "finish_reason", "stop")),
+    usage: { prompt_tokens: pt, completion_tokens: ct,
+             total_tokens: int(get(u, "total_tokens", pt + ct)) },
+  };
+}

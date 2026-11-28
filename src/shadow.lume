@@ -13,6 +13,11 @@
 
 import "adapters/anthropic.lume" as anthropic;
 import "adapters/gemini.lume" as gemini;
+import "adapters/openai.lume" as openai;
+import "adapters/azure.lume" as azure;
+import "adapters/cohere.lume" as cohere;
+import "adapters/bedrock.lume" as bedrock;
+import "adapters/sagemaker.lume" as sagemaker;
 
 let SHADOW_DB = ".data/edge.db";   // 与 edge 观测共用库，便于对账
 let PROTO = env("SHADOW_PROTOCOL");
@@ -43,7 +48,16 @@ export func prepare(req, st) {
   let rq = null;
   if (proto == "anthropic") { rq = anthropic.to_request(ob, str(UPSTREAM)); }
   else if (proto == "gemini") { rq = gemini.to_request(ob, str(UPSTREAM)); }
+  else if (proto == "openai") { rq = openai.to_request(ob, str(UPSTREAM)); }
+  else if (proto == "azure") { rq = azure.to_request(ob, str(UPSTREAM)); }
+  else if (proto == "cohere") { rq = cohere.to_request(ob, str(UPSTREAM)); }
+  else if (proto == "bedrock") { rq = bedrock.to_request(ob, str(UPSTREAM)); }
+  else if (proto == "sagemaker") { rq = sagemaker.to_request(ob, str(UPSTREAM)); }
   else { return; }
+  if (len(str(get(rq, "url", ""))) == 0) {
+    put(st, "shadow_note", str(get(rq, "error", "no adapter")));
+    return;
+  }
 
   let r = http_post(str(get(rq, "url", "")), {
     headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
@@ -55,11 +69,15 @@ export func prepare(req, st) {
     return;
   }
   let result = null;
-  if (proto == "anthropic") {
-    result = anthropic.from_response(str(get(r, "body", "")), str(get(ob, "model", "")));
-  } else if (proto == "gemini") {
-    result = gemini.from_response(str(get(r, "body", "")), str(get(ob, "model", "")));
-  }
+  let model = str(get(ob, "model", ""));
+  let raw = str(get(r, "body", ""));
+  if (proto == "anthropic") { result = anthropic.from_response(raw, model); }
+  else if (proto == "gemini") { result = gemini.from_response(raw, model); }
+  else if (proto == "openai") { result = openai.from_response(raw, model); }
+  else if (proto == "azure") { result = azure.from_response(raw, model); }
+  else if (proto == "cohere") { result = cohere.from_response(raw, model); }
+  else if (proto == "bedrock") { result = bedrock.from_response(raw, model); }
+  else if (proto == "sagemaker") { result = sagemaker.from_response(raw, model); }
   if (result != null) {
     put(st, "shadow", result);
     put(st, "shadow_proto", proto);

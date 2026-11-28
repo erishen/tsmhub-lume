@@ -1,0 +1,63 @@
+// src/adapters/cohere.lume — Cohere Chat v2 适配器（Bearer + message/history/metadata）
+// 从 poc/cohere-poc.lume 产品化。影子请求强制非流式。
+
+export func to_request(ob, upstream_base) {
+  let msgs = get(ob, "messages", []);
+  let preamble_parts = [];
+  let history = [];
+  let last_user = "";
+  let i = 0;
+  let n = len(msgs);
+  for (m in msgs) {
+    let role = str(get(m, "role", "user"));
+    let content = str(get(m, "content", ""));
+    if (role == "system") { push(preamble_parts, content); }
+    else {
+      if (role == "user" and i == n - 1) { last_user = content; }
+      else {
+        let cr = "CHATBOT";
+        if (role == "user") { cr = "USER"; }
+        push(history, { role: cr, message: content });
+      }
+    }
+    i = i + 1;
+  }
+  let out = { message: last_user };
+  if (len(history) > 0) { put(out, "chat_history", history); }
+  let pre = "";
+  for (p in preamble_parts) {
+    if (len(pre) > 0) { pre = pre + "\n"; }
+    pre = pre + p;
+  }
+  if (len(pre) > 0) { put(out, "preamble", pre); }
+  let model = str(get(ob, "model", "command-r-plus"));
+  put(out, "model", model);
+
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let hdrs = { "Content-Type": "application/json" };
+  let auth = env("SHADOW_AUTH");
+  if (auth != null and len(str(auth)) > 0) {
+    put(hdrs, "Authorization", "Bearer " + str(auth));
+  }
+  return { url: base + "/v2/chat", headers: hdrs, body: stringify(out) };
+}
+
+export func from_response(raw, model) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let tokens = get(get(r, "meta", {}), "tokens", {});
+  let pt = int(get(tokens, "input_tokens", 0));
+  let ct = int(get(tokens, "output_tokens", 0));
+  let fr = str(get(r, "finish_reason", "COMPLETE"));
+  let finish = "stop";
+  if (fr == "MAX_TOKENS") { finish = "length"; }
+  return {
+    content: str(get(r, "text", "")),
+    finish_reason: finish,
+    usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
+  };
+}

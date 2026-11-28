@@ -1,0 +1,36 @@
+// src/adapters/openai.lume — OpenAI 原生协议适配器（基线对照）
+// 影子请求强制非流式；只做形状归一化，不鉴权、不计费。
+
+export func to_request(ob, upstream_base) {
+  let out = {};
+  for (k in keys(ob)) {
+    if (k == "stream") { continue; }
+    put(out, k, get(ob, k, null));
+  }
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let hdrs = { "Content-Type": "application/json" };
+  let auth = env("SHADOW_AUTH");
+  if (auth != null and len(str(auth)) > 0) {
+    put(hdrs, "Authorization", "Bearer " + str(auth));
+  }
+  return { url: base + "/chat/completions", headers: hdrs, body: stringify(out) };
+}
+
+export func from_response(raw, model) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let ch = get(get(r, "choices", []), 0, {});
+  let u = get(r, "usage", {});
+  let pt = int(get(u, "prompt_tokens", 0));
+  let ct = int(get(u, "completion_tokens", 0));
+  return {
+    content: str(get(get(ch, "message", {}), "content", "")),
+    finish_reason: str(get(ch, "finish_reason", "stop")),
+    usage: { prompt_tokens: pt, completion_tokens: ct,
+             total_tokens: int(get(u, "total_tokens", pt + ct)) },
+  };
+}

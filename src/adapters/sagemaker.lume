@@ -1,0 +1,123 @@
+// src/adapters/sagemaker.lume — AWS SageMaker Runtime 适配器（SigV4 + 模型特定 payload）
+// 从 poc/sagemaker-poc.lume 产品化。影子请求强制非流式。
+// ⚠️ SageMaker 无统一响应形状/usage → 用配置化 MODELS 映射 response_path；
+//    usage 报 0（诚实缺口）。依赖 hex_decode。
+
+// 模型 → SageMaker 适配配置。新增模型 = 加一条 + to_body 加一个 shape 分支。
+let MODELS = {
+  "hf-tgi":   { endpoint: "hf-tgi-endpoint",         shape: "tgi",       path: "0.generated_text" },
+  "js-llama": { endpoint: "jumpstart-llama-endpoint", shape: "jumpstart", path: "outputs.0.text" },
+};
+
+func sigv4_sign(secret, access, region, service, method, uri, query,
+                sign_headers, payload, amz_date, date_stamp) {
+  let payload_hash = sha256(payload);
+  let H = sign_headers;
+  put(H, "x-amz-content-sha256", payload_hash);
+  put(H, "x-amz-date", amz_date);
+  let ckeys = keys(H);
+  sort(ckeys);
+  let canon_headers = "";
+  let signed = "";
+  let first = true;
+  for (k in ckeys) {
+    let v = str(get(H, k, ""));
+    canon_headers = canon_headers + lower(k) + ":" + trim(v) + "\n";
+    if (first) { signed = lower(k); first = false; }
+    else { signed = signed + ";" + lower(k); }
+  }
+  let canon_req = method + "\n" + uri + "\n" + query + "\n" +
+                  canon_headers + "\n" + signed + "\n" + payload_hash;
+  let scope = date_stamp + "/" + region + "/" + service + "/aws4_request";
+  let sts = "AWS4-HMAC-SHA256\n" + amz_date + "\n" + scope + "\n" + sha256(canon_req);
+  let kDate    = hex_decode(hmac_sha256("AWS4" + secret, date_stamp));
+  let kRegion  = hex_decode(hmac_sha256(kDate, region));
+  let kService = hex_decode(hmac_sha256(kRegion, service));
+  let kSigning = hex_decode(hmac_sha256(kService, "aws4_request"));
+  let signature = hmac_sha256(kSigning, sts);
+  return {
+    authorization: "AWS4-HMAC-SHA256 Credential=" + access + "/" + scope +
+      ", SignedHeaders=" + signed + ", Signature=" + signature,
+    payload_hash: payload_hash,
+  };
+}
+
+func to_body(ob, shape) {
+  let msgs = get(ob, "messages", []);
+  let user_text = "";
+  if (len(msgs) > 0) { user_text = str(get(msgs[len(msgs) - 1], "content", "")); }
+  let mt = int(get(ob, "max_tokens", 128));
+  if (shape == "tgi") {
+    return stringify({ inputs: user_text, parameters: { max_new_tokens: mt } });
+  }
+  let out = { prompt: user_text, max_tokens: mt };
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(out, "temperature", t); }
+  return stringify(out);
+}
+
+// 点分路径取值（支持数组下标，如 "outputs.0.text"）
+func get_path(ob, path) {
+  let cur = ob;
+  for (s in split(path, ".")) {
+    if (cur == null) { return ""; }
+    if (len(s) == 1 and contains("0123456789", s)) {
+      let idx = int(s);
+      if (idx >= len(cur)) { return ""; }
+      cur = cur[idx];
+    } else {
+      cur = get(cur, s, null);
+    }
+  }
+  if (cur == null) { return ""; }
+  return str(cur);
+}
+
+export func to_request(ob, upstream_base) {
+  let model = str(get(ob, "model", ""));
+  let cfg = get(MODELS, model, null);
+  if (cfg == null) { return { url: "", headers: {}, body: "", error: "no sage adapter for " + model }; }
+  let endpoint = str(get(cfg, "endpoint", ""));
+  let body = to_body(ob, str(get(cfg, "shape", "")));
+
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  let stripped = replace(replace(base, "http://", ""), "https://", "");
+  let host = split(stripped, "/")[0];
+  let uri = "/endpoints/" + endpoint + "/invocations";
+
+  let secret = env("SHADOW_AWS_KEY");
+  if (secret == null or str(secret) == "") { secret = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"; }
+  let access = env("SHADOW_AWS_ACCESS");
+  if (access == null or str(access) == "") { access = "AKIDEXAMPLE"; }
+  let region = env("SHADOW_AWS_REGION");
+  if (region == null or str(region) == "") { region = "us-east-1"; }
+  let amz = strftime("%Y%m%dT%H%M%SZ", now());
+  let date = substr(amz, 0, 8);
+  let sh = sigv4_sign(str(secret), str(access), str(region), "sagemaker",
+                      "POST", uri, "", { "content-type": "application/json", "host": host },
+                      body, amz, date);
+  let hdrs = {
+    "Content-Type": "application/json",
+    "x-amz-content-sha256": str(get(sh, "payload_hash", "")),
+    "x-amz-date": amz,
+    "Authorization": str(get(sh, "authorization", "")),
+  };
+  return { url: base + uri, headers: hdrs, body: body };
+}
+
+export func from_response(raw, model) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let cfg = get(MODELS, model, null);
+  let path = "0.generated_text";
+  if (cfg != null) { path = str(get(cfg, "path", path)); }
+  return {
+    content: get_path(j.ok, path),
+    finish_reason: "stop",
+    // SageMaker 模型响应无统一 usage → 0（诚实缺口，不做估算）
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
+}

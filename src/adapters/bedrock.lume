@@ -1,0 +1,106 @@
+// src/adapters/bedrock.lume — AWS Bedrock Converse 适配器（SigV4 签名）
+// 从 poc/bedrock-poc.lume + poc/sigv4-test.lume 产品化。影子请求强制非流式。
+// ⚠️ 依赖 hex_decode 内建（已提交到 lume / lume-core）；0.14.2 上不可用。
+
+func sigv4_sign(secret, access, region, service, method, uri, query,
+                sign_headers, payload, amz_date, date_stamp) {
+  let payload_hash = sha256(payload);
+  let H = sign_headers;
+  put(H, "x-amz-content-sha256", payload_hash);
+  put(H, "x-amz-date", amz_date);
+  let ckeys = keys(H);
+  sort(ckeys);
+  let canon_headers = "";
+  let signed = "";
+  let first = true;
+  for (k in ckeys) {
+    let v = str(get(H, k, ""));
+    canon_headers = canon_headers + lower(k) + ":" + trim(v) + "\n";
+    if (first) { signed = lower(k); first = false; }
+    else { signed = signed + ";" + lower(k); }
+  }
+  let canon_req = method + "\n" + uri + "\n" + query + "\n" +
+                  canon_headers + "\n" + signed + "\n" + payload_hash;
+  let scope = date_stamp + "/" + region + "/" + service + "/aws4_request";
+  let sts = "AWS4-HMAC-SHA256\n" + amz_date + "\n" + scope + "\n" + sha256(canon_req);
+  let kDate    = hex_decode(hmac_sha256("AWS4" + secret, date_stamp));
+  let kRegion  = hex_decode(hmac_sha256(kDate, region));
+  let kService = hex_decode(hmac_sha256(kRegion, service));
+  let kSigning = hex_decode(hmac_sha256(kService, "aws4_request"));
+  let signature = hmac_sha256(kSigning, sts);
+  return {
+    authorization: "AWS4-HMAC-SHA256 Credential=" + access + "/" + scope +
+      ", SignedHeaders=" + signed + ", Signature=" + signature,
+    payload_hash: payload_hash,
+  };
+}
+
+export func to_request(ob, upstream_base) {
+  let messages = [];
+  for (m in get(ob, "messages", [])) {
+    let role = str(get(m, "role", "user"));
+    if (role == "system") { continue; }  // Converse 用独立 system 数组，PoC 简化忽略
+    push(messages, {
+      role: role,
+      content: [{ text: str(get(m, "content", "")) }],
+    });
+  }
+  let cfg = { maxTokens: int(get(ob, "max_tokens", 1024)) };
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(cfg, "temperature", t); }
+  let model = str(get(ob, "model", ""));
+  let body = stringify({
+    modelId: model, messages: messages, inferenceConfig: cfg,
+  });
+
+  let base = str(upstream_base);
+  if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
+    base = substr(base, 0, len(base) - 1);
+  }
+  // SigV4 必须签 wire 上的 host；http_post 会从 URL 自动写 Host，
+  // 所以 headers 里不传 host，只在签名规范头里用。
+  let stripped = replace(replace(base, "http://", ""), "https://", "");
+  let host = split(stripped, "/")[0];
+  let uri = "/model/" + model + "/converse";
+
+  let secret = env("SHADOW_AWS_KEY");
+  if (secret == null or str(secret) == "") { secret = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"; }
+  let access = env("SHADOW_AWS_ACCESS");
+  if (access == null or str(access) == "") { access = "AKIDEXAMPLE"; }
+  let region = env("SHADOW_AWS_REGION");
+  if (region == null or str(region) == "") { region = "us-east-1"; }
+  let amz = strftime("%Y%m%dT%H%M%SZ", now());
+  let date = substr(amz, 0, 8);
+  let sh = sigv4_sign(str(secret), str(access), str(region), "bedrock",
+                      "POST", uri, "", { "content-type": "application/json", "host": host },
+                      body, amz, date);
+
+  let hdrs = {
+    "Content-Type": "application/json",
+    "x-amz-content-sha256": str(get(sh, "payload_hash", "")),
+    "x-amz-date": amz,
+    "Authorization": str(get(sh, "authorization", "")),
+  };
+  return { url: base + uri, headers: hdrs, body: body };
+}
+
+export func from_response(raw, model) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let parts = get(get(get(r, "output", {}), "message", {}), "content", []);
+  let text = "";
+  if (len(parts) > 0) { text = str(get(parts[0], "text", "")); }
+  let u = get(r, "usage", {});
+  let pt = int(get(u, "inputTokens", 0));
+  let ct = int(get(u, "outputTokens", 0));
+  let fr = str(get(r, "stopReason", "end_turn"));
+  let finish = "stop";
+  if (fr == "max_tokens") { finish = "length"; }
+  return {
+    content: text,
+    finish_reason: finish,
+    usage: { prompt_tokens: pt, completion_tokens: ct,
+             total_tokens: int(get(u, "totalTokens", pt + ct)) },
+  };
+}
