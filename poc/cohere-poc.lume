@@ -1,0 +1,202 @@
+// ============================================================================
+// poc/cohere-poc.lume —— Cohere Chat v2 协议适配 PoC（第六个协议）
+//
+// 目的：验证一个「认证与 OpenAI 相同（Bearer）、但请求/响应形状完全不同」的协议。
+// Cohere 与前面 5 个 PoC 的区别：
+//   - 认证：`Authorization: Bearer <key>`（与 OpenAI 同，无需新签名机制）
+//   - 请求：OpenAI `messages[]` → Cohere `message`（当前轮）+ `chat_history`（历史）
+//           + `preamble`（system），role 映射 user→USER / assistant→CHATBOT
+//   - 响应：Cohere `text` / `meta.tokens.{input_tokens,output_tokens}` /
+//           `finish_reason:COMPLETE` → OpenAI `choices[].message.content` / usage / finish
+//   - 流式：**事件型 SSE**（stream-start / text-generation / stream-end，无 [DONE]）
+//           → OpenAI delta SSE + [DONE]。这是与 Anthropic/Gemini 内容增量 SSE 不同的
+//           事件分发改写，验证 on_chunk 能处理任意帧语义。
+//
+// 上游用 poc/mock_cohere.py（校验 Bearer + Cohere message 形状）。跑法：
+//   POC_COHERE_KEY=test-cohere-api-key python3 poc/mock_cohere.py 18280 &
+//   LUME_PORT=18281 ./vendor/lume/bin/lume poc/cohere-poc.lume &
+//   curl -s http://127.0.0.1:18281/v1/chat/completions \
+//     -H 'Content-Type: application/json' \
+//     -d '{"model":"command-r-plus","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}]}'
+//   # 流式：-d '{"model":"command-r-plus","stream":true,"messages":[...]}' 用 curl -N
+// ============================================================================
+
+let COHERE_KEY = env("POC_COHERE_KEY");
+if (COHERE_KEY == null) { COHERE_KEY = "test-cohere-api-key"; }
+let UPSTREAM = env("POC_UPSTREAM");
+if (UPSTREAM == null) { UPSTREAM = "http://127.0.0.1:18280"; }
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18281"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+}
+
+// ---- OpenAI messages[] → Cohere {message, chat_history, preamble} ----
+// system → preamble；最后一条 user → message；其余 → chat_history
+// role: user→USER, assistant→CHATBOT
+func to_cohere(ob) {
+  let msgs = get(ob, "messages", []);
+  let preamble_parts = [];
+  let history = [];
+  let last_user = "";
+  let i = 0;
+  let n = len(msgs);
+  for (m in msgs) {
+    let role = str(get(m, "role", "user"));
+    let content = str(get(m, "content", ""));
+    if (role == "system") { push(preamble_parts, content); }
+    else {
+      let is_last_user = (role == "user" and i == n - 1);
+      if (is_last_user) { last_user = content; }
+      else {
+        let cr = "CHATBOT";
+        if (role == "user") { cr = "USER"; }
+        push(history, { role: cr, message: content });
+      }
+    }
+    i = i + 1;
+  }
+  let out = { model: str(get(ob, "model", "command-r-plus")), message: last_user };
+  if (len(history) > 0) { put(out, "chat_history", history); }
+  let preamble = "";
+  for (p in preamble_parts) {
+    if (len(preamble) > 0) { preamble = preamble + "\n"; }
+    preamble = preamble + p;
+  }
+  if (len(preamble) > 0) { put(out, "preamble", preamble); }
+  let mt = get(ob, "max_tokens", null);
+  if (mt != null) { put(out, "max_tokens", int(mt)); }
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(out, "temperature", t); }
+  if (bool(get(ob, "stream", false))) { put(out, "stream", true); }
+  return stringify(out);
+}
+
+// ---- Cohere 响应 → OpenAI 响应 ----
+func from_cohere(cr, model) {
+  let fr = str(get(cr, "finish_reason", "COMPLETE"));
+  let finish = "stop";
+  if (fr == "MAX_TOKENS") { finish = "length"; }
+  else if (fr == "ERROR_TOXIC" or fr == "ERROR") { finish = "content_filter"; }
+  let tokens = get(get(cr, "meta", {}), "tokens", {});
+  let pt = int(get(tokens, "input_tokens", 0));
+  let ct = int(get(tokens, "output_tokens", 0));
+  return {
+    id: str(get(cr, "id", "cohere-" + str(now()))),
+    object: "chat.completion",
+    model: str(model),
+    choices: [{ index: 0,
+                message: { role: "assistant", content: str(get(cr, "text", "")) },
+                finish_reason: finish }],
+    usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
+  };
+}
+
+// ---- Cohere 事件型 SSE → OpenAI delta SSE ----
+// stream-start 忽略；text-generation → delta.content；
+// stream-end → finish + usage + [DONE]（Cohere 原生无 [DONE]，由网关补）
+func translate_cohere_frame(frame, cfg) {
+  let payload = trim(replace(frame, "data: ", ""));
+  let pj = try(() => json(payload));
+  if (pj.err != null) { return ""; }
+  let ob = pj.ok;
+  let ty = str(get(ob, "type", ""));
+  if (ty == "text-generation") {
+    return "data: " + stringify({
+      id: "chatcmpl-cohere", object: "chat.completion.chunk",
+      model: str(get(cfg, "model", "")),
+      choices: [{ index: 0, delta: { content: str(get(ob, "text", "")) }, finish_reason: null }],
+    }) + "\n\n";
+  }
+  if (ty == "stream-end") {
+    let fr = str(get(ob, "finish_reason", "COMPLETE"));
+    let finish = "stop";
+    if (fr == "MAX_TOKENS") { finish = "length"; }
+    let resp = get(ob, "response", {});
+    let tokens = get(get(resp, "meta", {}), "tokens", {});
+    let pt = int(get(tokens, "input_tokens", 0));
+    let ct = int(get(tokens, "output_tokens", 0));
+    return "data: " + stringify({
+      id: "chatcmpl-cohere", object: "chat.completion.chunk",
+      model: str(get(cfg, "model", "")),
+      choices: [{ index: 0, delta: {}, finish_reason: finish }],
+      usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
+    }) + "\n\n" + "data: [DONE]\n\n";
+  }
+  return "";  // stream-start 等事件忽略
+}
+
+func translate_cohere_stream(st, chunk) {
+  put(st, "buf", str(get(st, "buf", "")) + str(chunk));
+  let buf = str(get(st, "buf", ""));
+  let parts = split(buf, "\n\n");
+  let n = len(parts);
+  let complete = n - 1;
+  let keep = parts[n - 1];
+  if (len(buf) >= 2 and substr(buf, len(buf) - 2, 2) == "\n\n") { complete = n - 1; keep = ""; }
+  put(st, "buf", keep);
+  let out = "";
+  for (i in range(complete)) {
+    let frame = trim(parts[i]);
+    if (len(frame) == 0) { continue; }
+    out = out + translate_cohere_frame(frame, st);
+  }
+  return out;
+}
+
+// ---- 客户端面 ----
+post "/v1/chat/completions", (req) => {
+  let pj = try(() => json(str(get(req, "body", "{}"))));
+  if (pj.err != null) {
+    return { status: 400, type: "application/json", body: stringify({ error: "invalid json body" }) };
+  }
+  let ob = pj.ok;
+  let model = str(get(ob, "model", "command-r-plus"));
+  let cbody = to_cohere(ob);
+  let hdrs = { "Content-Type": "application/json", "Authorization": "Bearer " + COHERE_KEY };
+
+  if (bool(get(ob, "stream", false))) {
+    // 流式：Cohere 事件型 SSE → OpenAI delta SSE（on_chunk 逐帧按 type 分发）
+    let cfg = { model: model };
+    return { proxy_stream: {
+      url: UPSTREAM + "/v2/chat",
+      method: "POST",
+      headers: hdrs,
+      body: cbody, timeout: 300, allow_private: true,
+      on_chunk: func(chunk) { return translate_cohere_stream(cfg, chunk); },
+    }};
+  }
+
+  let r = http_post(UPSTREAM + "/v2/chat", {
+    headers: hdrs, body: cbody, timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  let raw = str(get(r, "body", ""));
+  if (code == 0) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  if (code == 403) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "Cohere auth failed (Bearer): " + raw }) };
+  }
+  let cr = try(() => json(raw));
+  if (cr.err == null) { raw = stringify(from_cohere(cr.ok, model)); }
+  return { status: code, type: "application/json", body: raw };
+};
+
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "cohere-poc" }) };
+};
+
+print("poc/cohere-poc.lume: on :" + str(lc_port) + "  (mock cohere " + str(UPSTREAM) + ")");
+print("  POST /v1/chat/completions {model:command-r-plus,messages:[...]}");
+print("    → Bearer + Cohere message/chat_history/preamble → 转回 OpenAI（流式事件分发）");
+run();

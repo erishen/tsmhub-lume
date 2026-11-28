@@ -1,0 +1,63 @@
+// poc/sigv4-test.lume —— 纯 DSL 实现 AWS Signature V4，对照 Python 参考
+// 用途：验证 Lume 能否做 SigV4（Bedrock/任何 AWS 服务的签名）。核心依赖
+// hex_decode（新增内建）：hmac_sha256 只返回 hex，但 SigV4 派生密钥链需要
+// 「上一轮 HMAC 的原始字节」作下一轮 key。跑：vendor/lume/bin/lume poc/sigv4-test.lume
+// 与 poc/sigv4_test.py 对拍：signature 必须一致。
+
+let SECRET  = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+let ACCESS  = "AKIDEXAMPLE";
+let REGION  = "us-east-1";
+let SERVICE = "bedrock";
+let METHOD  = "POST";
+let URI     = "/model/ai21.jamba-instruct-v1/invoke";
+let QUERY   = "";
+let AMZ     = "20261128T120000Z";
+let DATE    = "20261128";
+let PAYLOAD = "{\"model\":\"claude-3-5-haiku\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+
+// hex_decode 冒烟
+func hex_test() {
+  print("hex_decode(00010203).len = " + str(len(hex_decode("00010203"))));       // 3
+  print("hex_decode(68656c6c6f)==hello = " + str(hex_decode("68656c6c6f") == "hello"));
+  print("hex_decode(odd) 报错 = " + str(try(() => hex_decode("abc")).err != null));
+  print("hex_decode(zz) 报错 = " + str(try(() => hex_decode("zz")).err != null));
+}
+
+func sigv4() {
+  let payload_hash = sha256(PAYLOAD);
+  let H = {
+    "content-type": "application/json",
+    "host": "bedrock.us-east-1.amazonaws.com",
+    "x-amz-content-sha256": payload_hash,
+    "x-amz-date": AMZ,
+  };
+  let ckeys = keys(H);
+  sort(ckeys);                       // 规范化：键小写升序
+  let canon_headers = "";
+  let signed = "";
+  let first = true;
+  for (k in ckeys) {
+    let v = str(get(H, k, ""));
+    canon_headers = canon_headers + lower(k) + ":" + trim(v) + "\n";
+    if (first) { signed = lower(k); first = false; }
+    else { signed = signed + ";" + lower(k); }
+  }
+  let canon_req = METHOD + "\n" + URI + "\n" + QUERY + "\n" +
+                  canon_headers + "\n" + signed + "\n" + payload_hash;
+  let scope = DATE + "/" + REGION + "/" + SERVICE + "/aws4_request";
+  let sts = "AWS4-HMAC-SHA256\n" + AMZ + "\n" + scope + "\n" + sha256(canon_req);
+  // 派生密钥链：每步 HMAC 原始字节作下一步 key（hex_decode 还原）
+  let kDate    = hex_decode(hmac_sha256("AWS4" + SECRET, DATE));
+  let kRegion  = hex_decode(hmac_sha256(kDate, REGION));
+  let kService = hex_decode(hmac_sha256(kRegion, SERVICE));
+  let kSigning = hex_decode(hmac_sha256(kService, "aws4_request"));
+  let signature = hmac_sha256(kSigning, sts);   // 最终签名（hex）
+  print("canon_req=" + canon_req);
+  print("sts=" + sts);
+  print("signature=" + signature);
+  print("authorization=AWS4-HMAC-SHA256 Credential=" + ACCESS + "/" + scope +
+        ", SignedHeaders=" + signed + ", Signature=" + signature);
+}
+
+hex_test();
+sigv4();

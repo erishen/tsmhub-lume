@@ -1,0 +1,191 @@
+// ============================================================================
+// poc/bedrock-poc.lume —— AWS Bedrock（Converse）+ SigV4 协议适配 PoC
+//
+// 目的：验证 Lume 能否承载 tsm-hub 的**非 OpenAI 协议**里最难的一类——AWS
+// Bedrock，它需要 **SigV4 签名**（HMAC-SHA256 派生密钥链 + canonical request）
+// + **Converse API 形状**（与 OpenAI 完全不同：messages[].content[].text /
+// inferenceConfig / usage.inputTokens 等）。
+//
+// 与 gateway.lume / route-poc.lume 的分工：
+//   - gateway.lume      网关骨架（key 鉴权/计费/审计/限流/流式）
+//   - route-poc.lume    路由 + failover + OpenAI↔Anthropic 适配
+//   - bedrock-poc.lume  SigV4 + OpenAI↔Bedrock Converse 适配（本文件）
+//
+// SigV4 需要 hex_decode 内建（新增，见 poc/stream-intercept-assessment.md 和
+// sigv4-test.lume 的对拍）。上游用 poc/mock_bedrock.py——它**重算 SigV4**并校验，
+// 签名对才返回，证明网关签的是对的。跑法：
+//   POC_AWS_SECRET=... POC_AWS_ACCESS=... python3 poc/mock_bedrock.py 18250 &
+//   LUME_PORT=18251 ./vendor/lume/bin/lume poc/bedrock-poc.lume &
+//   curl -s http://127.0.0.1:18251/v1/chat/completions \
+//     -H 'Content-Type: application/json' \
+//     -d '{"model":"ai21.jamba-instruct-v1","messages":[{"role":"user","content":"hi"}]}'
+//   # → OpenAI 格式响应（content 来自 Bedrock Converse 的 output.message.content[0].text）
+// ============================================================================
+
+let AWS_SECRET = env("POC_AWS_SECRET");
+if (AWS_SECRET == null) { AWS_SECRET = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"; }
+let AWS_ACCESS = env("POC_AWS_ACCESS");
+if (AWS_ACCESS == null) { AWS_ACCESS = "AKIDEXAMPLE"; }
+let AWS_REGION = env("POC_AWS_REGION");
+if (AWS_REGION == null) { AWS_REGION = "us-east-1"; }
+let AWS_SERVICE = env("POC_AWS_SERVICE");
+if (AWS_SERVICE == null) { AWS_SERVICE = "bedrock"; }
+// 上游（mock）：bedrock-runtime 的 Converse 端点是 /model/{modelId}/converse
+let UPSTREAM = env("POC_UPSTREAM");
+if (UPSTREAM == null) { UPSTREAM = "http://127.0.0.1:18250"; }
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18251"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+}
+
+// ---- SigV4（纯 DSL，已与 Python 参考对拍一致，见 poc/sigv4-test.lume）----
+// 返回 { authorization, amz_date, date_stamp, payload_hash }。
+// sign_headers 是要签名的头集（不含 host——host 由 http_post 从 URL 自动写）。
+func sigv4_sign(secret, access, region, service, method, uri, query,
+                sign_headers, payload, amz_date, date_stamp) {
+  let payload_hash = sha256(payload);
+  let H = sign_headers;
+  put(H, "x-amz-content-sha256", payload_hash);
+  put(H, "x-amz-date", amz_date);
+  let ckeys = keys(H);
+  sort(ckeys);
+  let canon_headers = "";
+  let signed = "";
+  let first = true;
+  for (k in ckeys) {
+    let v = str(get(H, k, ""));
+    canon_headers = canon_headers + lower(k) + ":" + trim(v) + "\n";
+    if (first) { signed = lower(k); first = false; }
+    else { signed = signed + ";" + lower(k); }
+  }
+  let canon_req = method + "\n" + uri + "\n" + query + "\n" +
+                  canon_headers + "\n" + signed + "\n" + payload_hash;
+  let scope = date_stamp + "/" + region + "/" + service + "/aws4_request";
+  let sts = "AWS4-HMAC-SHA256\n" + amz_date + "\n" + scope + "\n" + sha256(canon_req);
+  let kDate    = hex_decode(hmac_sha256("AWS4" + secret, date_stamp));
+  let kRegion  = hex_decode(hmac_sha256(kDate, region));
+  let kService = hex_decode(hmac_sha256(kRegion, service));
+  let kSigning = hex_decode(hmac_sha256(kService, "aws4_request"));
+  let signature = hmac_sha256(kSigning, sts);
+  return {
+    authorization: "AWS4-HMAC-SHA256 Credential=" + access + "/" + scope +
+      ", SignedHeaders=" + signed + ", Signature=" + signature,
+    signed: signed, payload_hash: payload_hash,
+  };
+}
+
+// ---- 协议适配：OpenAI 请求 → Bedrock Converse 请求 ----
+// OpenAI: {model, messages:[{role,content}], max_tokens?, temperature?}
+// Converse: {modelId, messages:[{role,content:[{text}]}], inferenceConfig:{maxTokens,temperature}}
+func to_converse(ob) {
+  let messages = [];
+  for (m in get(ob, "messages", [])) {
+    push(messages, {
+      role: str(get(m, "role", "user")),
+      content: [{ text: str(get(m, "content", "")) }],
+    });
+  }
+  let cfg = { maxTokens: int(get(ob, "max_tokens", 1024)) };
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(cfg, "temperature", t); }
+  return {
+    modelId: str(get(ob, "model", "")),
+    messages: messages,
+    inferenceConfig: cfg,
+  };
+}
+
+// ---- 协议适配：Bedrock Converse 响应 → OpenAI 响应 ----
+// Converse: {output:{message:{role,content:[{text}]}}, stopReason, usage:{inputTokens,outputTokens,totalTokens}}
+// OpenAI:   {id, object:"chat.completion", choices:[{message:{content},finish_reason}], usage:{prompt,completion,total}}
+func from_converse(cr, model) {
+  let msg = get(get(cr, "output", {}), "message", {});
+  let content_list = get(msg, "content", []);
+  let text = "";
+  if (len(content_list) > 0) { text = str(get(content_list[0], "text", "")); }
+  let u = get(cr, "usage", {});
+  let pt = int(get(u, "inputTokens", 0));
+  let ct = int(get(u, "outputTokens", 0));
+  return {
+    id: "bedrock-" + str(now()),
+    object: "chat.completion",
+    model: str(model),
+    choices: [{ index: 0,
+                message: { role: "assistant", content: text },
+                finish_reason: str(get(cr, "stopReason", "end_turn")) }],
+    usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: int(get(u, "totalTokens", pt + ct)) },
+  };
+}
+
+// ---- 客户端面：OpenAI 兼容 /v1/chat/completions → Bedrock Converse ----
+post "/v1/chat/completions", (req) => {
+  let pj = try(() => json(str(get(req, "body", "{}"))));
+  if (pj.err != null) {
+    return { status: 400, type: "application/json", body: stringify({ error: "invalid json body" }) };
+  }
+  let ob = pj.ok;
+  let model = str(get(ob, "model", ""));
+  if (len(model) == 0) {
+    return { status: 400, type: "application/json", body: stringify({ error: "missing model" }) };
+  }
+  // Bedrock 请求体（Converse 形状）+ Converse 端点路径
+  let converse = to_converse(ob);
+  let body = stringify(converse);
+  let uri = "/model/" + model + "/converse";
+
+  // 时间戳（UTC）
+  let amz_date = strftime("%Y%m%dT%H%M%SZ", now());
+  let date_stamp = substr(amz_date, 0, 8);
+
+  // 签名头集：content-type + host（host 用 URL 派生的 wire 值——http_post 会
+  // 自动写 Host，不能传进 headers 否则重复）。mock 在 127.0.0.1:18250。
+  let host_value = "127.0.0.1:18250";
+  let sign_headers = { "content-type": "application/json", "host": host_value };
+  let signed = sigv4_sign(AWS_SECRET, AWS_ACCESS, AWS_REGION, AWS_SERVICE,
+                          "POST", uri, "", sign_headers, body, amz_date, date_stamp);
+
+  // 实际发上游：不带 host（http_post 自动写），带签名头 + Authorization
+  let hdrs = {
+    "Content-Type": "application/json",
+    "x-amz-content-sha256": str(get(signed, "payload_hash", "")),
+    "x-amz-date": amz_date,
+    "Authorization": str(get(signed, "authorization", "")),
+  };
+  let r = http_post(UPSTREAM + uri, {
+    headers: hdrs, body: body, timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  let raw = str(get(r, "body", ""));
+  if (code == 0) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  // 上游验签失败 → 403，把错误透传（说明签名有问题）
+  if (code == 403) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "SigV4 verification failed upstream: " + raw }) };
+  }
+  // Converse → OpenAI
+  let cr = try(() => json(raw));
+  if (cr.err == null) {
+    raw = stringify(from_converse(cr.ok, model));
+  }
+  return { status: code, type: "application/json", body: raw };
+};
+
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "bedrock-poc" }) };
+};
+
+print("poc/bedrock-poc.lume: on :" + str(lc_port) + "  (mock bedrock " + str(UPSTREAM) + ")");
+print("  POST /v1/chat/completions {model:ai21.jamba-instruct-v1,...}");
+print("    → SigV4 签名 → Bedrock Converse → 转回 OpenAI 响应（mock 验签）");
+run();

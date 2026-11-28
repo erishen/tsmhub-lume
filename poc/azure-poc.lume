@@ -1,0 +1,157 @@
+// ============================================================================
+// poc/azure-poc.lume —— Azure OpenAI 协议适配 PoC（第五个协议）
+//
+// 目的：验证 tsm-hub 的 Microsoft 这一族——Azure OpenAI。它是**最接近 OpenAI 的
+// 协议**（响应/流形状一致），但有三个真实差异，必须由网关适配：
+//   1. 认证用 `api-key` 头（不是 `Authorization: Bearer`）
+//   2. 模型走 URL path 的 deployment：`/openai/deployments/{dep}/chat/completions`
+//      （请求 body 里**没有** model 字段）
+//   3. 必须带 `api-version` query 参数
+// 流式：Azure SSE 与 OpenAI SSE 形状一致 → on_chunk 透传即可；这里额外演示
+//       用 on_chunk 做轻量字段改写（把响应里的 model 从 deployment 改回客户端 model）。
+//
+// 与其它 PoC 的分工：
+//   - gateway.lume      网关骨架（鉴权/计费/审计/限流/流式）
+//   - route-poc.lume    路由 + failover + OpenAI↔Anthropic 适配
+//   - bedrock-poc.lume  SigV4 + OpenAI↔Bedrock Converse 适配
+//   - gemini-poc.lume   x-goog-api-key + OpenAI↔Gemini（流式+非流式）适配
+//   - azure-poc.lume    api-key + deployment path + api-version 适配（本文件）
+//
+// 上游用 poc/mock_azure.py（校验 api-key / api-version / deployment）。跑法：
+//   POC_AZURE_KEY=test-azure-api-key python3 poc/mock_azure.py 18270 &
+//   LUME_PORT=18271 ./vendor/lume/bin/lume poc/azure-poc.lume &
+//   curl -s http://127.0.0.1:18271/v1/chat/completions \
+//     -H 'Content-Type: application/json' \
+//     -d '{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}'
+//   # 流式：-d '{"model":"gpt-4o","stream":true,"messages":[...]}' 用 curl -N
+// ============================================================================
+
+let AZURE_KEY = env("POC_AZURE_KEY");
+if (AZURE_KEY == null) { AZURE_KEY = "test-azure-api-key"; }
+let API_VERSION = env("POC_AZURE_APIVER");
+if (API_VERSION == null) { API_VERSION = "2024-10-21"; }
+let UPSTREAM = env("POC_UPSTREAM");
+if (UPSTREAM == null) { UPSTREAM = "http://127.0.0.1:18270"; }
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18271"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+// 客户端 model → Azure deployment（真实系统里是部署名映射，PoC 用固定表演示）
+let DEPLOY_MAP = {
+  "gpt-4o": "gpt4o-deploy",
+  "gpt-4o-mini": "gpt4omini-deploy",
+  "gpt-35-turbo": "gpt35-dep",
+};
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+}
+
+// ---- 请求体适配：OpenAI body 去掉 model（Azure 用 deployment path 代替）----
+func to_azure_body(ob) {
+  let out = {};
+  for (k in keys(ob)) {
+    if (k == "model") { continue; }
+    put(out, k, get(ob, k, null));
+  }
+  return stringify(out);
+}
+
+// ---- 流式轻量改写：把响应 model 从 deployment 改回客户端 model ----
+// Azure SSE 帧形状与 OpenAI 一致，这里只改字段值，证明 on_chunk 可做精细改写。
+func translate_azure_frame(frame, cfg) {
+  let payload = trim(replace(frame, "data: ", ""));
+  if (payload == "[DONE]") { return "data: [DONE]\n\n"; }
+  let pj = try(() => json(payload));
+  if (pj.err != null) { return ""; }
+  put(pj.ok, "model", str(get(cfg, "model", "")));
+  return "data: " + stringify(pj.ok) + "\n\n";
+}
+
+func translate_azure_stream(st, chunk) {
+  put(st, "buf", str(get(st, "buf", "")) + str(chunk));
+  let buf = str(get(st, "buf", ""));
+  let parts = split(buf, "\n\n");
+  let n = len(parts);
+  let complete = n - 1;
+  let keep = parts[n - 1];
+  if (len(buf) >= 2 and substr(buf, len(buf) - 2, 2) == "\n\n") { complete = n - 1; keep = ""; }
+  put(st, "buf", keep);
+  let out = "";
+  for (i in range(complete)) {
+    let frame = trim(parts[i]);
+    if (len(frame) == 0) { continue; }
+    out = out + translate_azure_frame(frame, st);
+  }
+  return out;
+}
+
+// ---- 客户端面：OpenAI 兼容 /v1/chat/completions → Azure ----
+post "/v1/chat/completions", (req) => {
+  let pj = try(() => json(str(get(req, "body", "{}"))));
+  if (pj.err != null) {
+    return { status: 400, type: "application/json", body: stringify({ error: "invalid json body" }) };
+  }
+  let ob = pj.ok;
+  let model = str(get(ob, "model", ""));
+  if (len(model) == 0) {
+    return { status: 400, type: "application/json", body: stringify({ error: "missing model" }) };
+  }
+  let dep = str(get(DEPLOY_MAP, model, model));
+  let azure_body = to_azure_body(ob);
+  // Azure：deployment 在 path，api-version 在 query，认证走 api-key 头
+  let uri = "/openai/deployments/" + dep + "/chat/completions?api-version=" + API_VERSION;
+  let hdrs = { "Content-Type": "application/json", "api-key": AZURE_KEY };
+
+  if (bool(get(ob, "stream", false))) {
+    // 流式：Azure SSE 形状与 OpenAI 一致 → on_chunk 轻量改写 model 后透传
+    let cfg = { model: model };
+    return { proxy_stream: {
+      url: UPSTREAM + uri,
+      method: "POST",
+      headers: hdrs,
+      body: azure_body, timeout: 300, allow_private: true,
+      on_chunk: func(chunk) { return translate_azure_stream(cfg, chunk); },
+    }};
+  }
+
+  let r = http_post(UPSTREAM + uri, {
+    headers: hdrs, body: azure_body, timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  let raw = str(get(r, "body", ""));
+  if (code == 0) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  if (code == 403) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "Azure auth failed (api-key): " + raw }) };
+  }
+  if (code == 400) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "Azure api-version/path error: " + raw }) };
+  }
+  // Azure 响应已是 OpenAI 形状 → 仅把 model 改回客户端名后透传
+  let ar = try(() => json(raw));
+  if (ar.err == null) {
+    put(ar.ok, "model", model);
+    raw = stringify(ar.ok);
+  }
+  return { status: code, type: "application/json", body: raw };
+};
+
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "azure-poc" }) };
+};
+
+print("poc/azure-poc.lume: on :" + str(lc_port) + "  (mock azure " + str(UPSTREAM) + ")");
+print("  POST /v1/chat/completions {model:gpt-4o,...}");
+print("    → api-key + /openai/deployments/{dep}/chat/completions?api-version=" + str(API_VERSION));
+print("    → OpenAI 形状响应（流式 on_chunk 改 model 后透传）");
+run();

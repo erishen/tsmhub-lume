@@ -1,0 +1,275 @@
+// ============================================================================
+// poc/route-poc.lume —— 路由 + 协议适配 PoC
+//
+// 目的：验证 Lume 能否承载 tsm-hub 的**价值核心**——路由表（模型别名 → 候选
+// 列表，优先级 failover）+ 协议适配（OpenAI ↔ Anthropic 请求/响应转换）。
+// 这是「完整取代 tsm-hub」的最后一块（连同流式计费，见 poc/README.md）。
+//
+// 与 poc/gateway.lume 的分工：
+//   - gateway.lume 验证「网关骨架」（key 鉴权/计费/审计/限流/流式）
+//   - route-poc.lume 验证「路由 + 适配」（failover、OpenAI→Anthropic→OpenAI）
+//
+// 上游用 poc/mock_providers.py（可控失败的两个 OpenAI 格式 + 一个 Anthropic
+// 格式 provider），确定性、免费、无外部依赖。跑法：
+//   python3 poc/mock_providers.py /tmp/poc-state 18210 &
+//   LUME_PORT=18211 ./vendor/lume/bin/lume poc/route-poc.lume &
+//   # 路由 failover：默认 200（openai-a），touch /tmp/poc-state/.fail-a → 200（openai-b）
+//   curl -s http://127.0.0.1:18211/v1/chat/completions \
+//     -H 'Content-Type: application/json' -d '{"model":"smart","messages":[{"role":"user","content":"hi"}]}'
+//   # 协议适配：OpenAI 请求 → Anthropic 上游 → 转回 OpenAI 响应
+//   curl -s http://127.0.0.1:18211/v1/chat/completions \
+//     -H 'Content-Type: application/json' -d '{"model":"claude-route","messages":[{"role":"user","content":"hi"}]}'
+// ============================================================================
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18211"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+}
+
+// ---- 路由表：别名 → 候选列表（按 priority 升序，小先试）----
+// adapter: "openai" 直连 OpenAI 格式；"anthropic" 走 OpenAI↔Anthropic 转换。
+// base 是 provider 的 /v1 端点根（含 provider 前缀路径，见 mock）。
+let ROUTES = {
+  "smart": [
+    { provider: "openai-a", base: "http://127.0.0.1:18210/openai-a/v1", model: "gpt-4o-mini", adapter: "openai", priority: 1 },
+    { provider: "openai-b", base: "http://127.0.0.1:18210/openai-b/v1", model: "gpt-4o-mini", adapter: "openai", priority: 2 },
+  ],
+  "claude-route": [
+    { provider: "anthropic", base: "http://127.0.0.1:18210/anthropic/v1", model: "claude-3-5-haiku", adapter: "anthropic", priority: 1 },
+  ],
+};
+
+// ---- 协议适配：OpenAI 请求 → Anthropic 请求 ----
+// OpenAI: {model, messages:[{role,content}], max_tokens?, temperature?, stream?}
+// Anthropic: {model, system?(顶层), messages:[{role,content}], max_tokens(必填), ...}
+// 差异：Anthropic 无 "system" 角色（并入顶层 system 字段），必须给 max_tokens。
+func to_anthropic(ob) {
+  let messages = [];
+  let system = "";
+  for (m in get(ob, "messages", [])) {
+    let role = str(get(m, "role", "user"));
+    if (role == "system") { system = str(get(m, "content", "")); }
+    else { push(messages, { role: role, content: str(get(m, "content", "")) }); }
+  }
+  let out = {
+    model: str(get(ob, "model", "")),
+    messages: messages,
+    max_tokens: int(get(ob, "max_tokens", 1024)),
+  };
+  if (len(system) > 0) { put(out, "system", system); }
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(out, "temperature", t); }
+  let s = get(ob, "stream", null);
+  if (s != null) { put(out, "stream", s); }
+  return out;
+}
+
+// ---- 协议适配：Anthropic 响应 → OpenAI 响应 ----
+// Anthropic: {id, content:[{type:"text",text}], stop_reason, usage:{input_tokens,output_tokens}}
+// OpenAI:    {id, object:"chat.completion", choices:[{message:{content},finish_reason}], usage:{prompt,completion,total}}
+func from_anthropic(ar, model) {
+  let content = "";
+  for (c in get(ar, "content", [])) {
+    if (str(get(c, "type", "")) == "text") { content = content + str(get(c, "text", "")); }
+  }
+  let u = get(ar, "usage", {});
+  let pt = int(get(u, "input_tokens", 0));
+  let ct = int(get(u, "output_tokens", 0));
+  return {
+    id: str(get(ar, "id", "")),
+    object: "chat.completion",
+    model: str(model),
+    choices: [{ index: 0, message: { role: "assistant", content: content },
+                finish_reason: str(get(ar, "stop_reason", "stop")) }],
+    usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
+  };
+}
+
+// 调单个候选。ok=false 表示网络失败或非 2xx（触发 failover）。
+func call_provider(c, ob) {
+  let base = str(get(c, "base", ""));
+  let model = str(get(c, "model", ""));
+  let adapter = str(get(c, "adapter", "openai"));
+  let path = base + "/chat/completions";
+  let body = stringify(ob);
+  if (adapter == "anthropic") {
+    path = base + "/messages";
+    body = stringify(to_anthropic(ob));
+  }
+  let r = http_post(path, {
+    headers: { "Content-Type": "application/json" },
+    body: body, timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  if (code == 0 or code < 200 or code >= 300) {
+    return { ok: false, provider: str(get(c, "provider", "")), model: model,
+             status: code, err: str(get(r, "err", "")) };
+  }
+  let raw = str(get(r, "body", ""));
+  if (adapter == "anthropic") {
+    let conv = try(() => from_anthropic(json(raw), model));
+    if (conv.err == null) { raw = stringify(conv.ok); }
+  }
+  return { ok: true, provider: str(get(c, "provider", "")), model: model,
+           status: code, body: raw };
+}
+
+// 候选按 priority 升序（简单选择排序，用 push 重建列表——Lume 的 put 只支持
+// map，列表无索引写；候选数少，O(n²) 够用）
+func by_priority(cands) {
+  let remaining = [];
+  for (c in cands) { push(remaining, c); }
+  let sorted = [];
+  while (len(remaining) > 0) {
+    let best = 0;
+    for (j in range(1, len(remaining))) {
+      if (int(get(remaining[j], "priority", 999)) < int(get(remaining[best], "priority", 999))) { best = j; }
+    }
+    push(sorted, remaining[best]);
+    let next = [];
+    for (k in range(len(remaining))) {
+      if (k != best) { push(next, remaining[k]); }
+    }
+    remaining = next;
+  }
+  return sorted;
+}
+
+// ---- 流式协议适配：Anthropic SSE → OpenAI SSE（on_chunk 逐帧改写）----
+// Anthropic SSE 帧：message_start / content_block_start / content_block_delta
+// （delta.text_delta.text）/ content_block_stop / message_delta（usage.output_tokens）
+// / message_stop。OpenAI SSE：choices[].delta.content + 末尾 usage + [DONE]。
+// st 是闭包捕获的 map：pt 记录 input_tokens（message_start 里），buf 缓冲半帧。
+func translate_anthro_frame(frame, st) {
+  let payload = trim(replace(frame, "data: ", ""));  // 剥 SSE 帧前缀
+  let pj = try(() => json(payload));
+  if (pj.err != null) { return ""; }
+  let ob = pj.ok;
+  let t = str(get(ob, "type", ""));
+  if (t == "message_start") {
+    let msg = get(ob, "message", {});
+    let u = get(msg, "usage", {});
+    put(st, "pt", int(get(u, "input_tokens", 0)));   // 记住 prompt 侧用量
+    return "data: " + stringify({
+      id: str(get(msg, "id", "msg")), object: "chat.completion.chunk",
+      model: str(get(msg, "model", "")),
+      choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+    }) + "\n\n";
+  }
+  if (t == "content_block_delta") {
+    let d = get(ob, "delta", {});
+    let txt = str(get(d, "text", ""));
+    if (len(txt) == 0) { return ""; }
+    return "data: " + stringify({
+      choices: [{ index: 0, delta: { content: txt }, finish_reason: null }],
+    }) + "\n\n";
+  }
+  if (t == "message_delta") {
+    let u = get(ob, "usage", {});
+    let pt = int(get(st, "pt", 0));
+    let ct = int(get(u, "output_tokens", 0));
+    return "data: " + stringify({
+      choices: [{ index: 0, delta: {}, finish_reason: "end_turn" }],
+      usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct },
+    }) + "\n\n";
+  }
+  if (t == "message_stop") { return "data: [DONE]\n\n"; }
+  return "";  // 忽略 content_block_start / content_block_stop
+}
+
+// on_chunk 主入口：累积块 → 按 \n\n 切帧（跨块边界用 st.buf 缓冲半帧）→ 逐帧翻译。
+func translate_stream(st, chunk) {
+  put(st, "buf", str(get(st, "buf", "")) + str(chunk));
+  let buf = str(get(st, "buf", ""));
+  let parts = split(buf, "\n\n");
+  let n = len(parts);
+  let complete = n - 1;              // 默认：最后一段是半帧
+  let keep = parts[n - 1];
+  if (len(buf) >= 2 and substr(buf, len(buf) - 2, 2) == "\n\n") {
+    complete = n - 1;                // 以 \n\n 结尾 → 尾 "" 是分隔符，全完整
+    keep = "";
+  }
+  put(st, "buf", keep);
+  let out = "";
+  for (i in range(complete)) {
+    let frame = trim(parts[i]);
+    if (len(frame) == 0) { continue; }
+    out = out + translate_anthro_frame(frame, st);
+  }
+  return out;
+}
+
+// ---- 客户端面：聊天补全（路由 + failover + 协议适配）----
+post "/v1/chat/completions", (req) => {
+  let pj = try(() => json(str(get(req, "body", "{}"))));
+  if (pj.err != null) {
+    return { status: 400, type: "application/json", body: stringify({ error: "invalid json body" }) };
+  }
+  let ob = pj.ok;
+  let model = str(get(ob, "model", ""));
+  let cands = get(ROUTES, model, []);
+  if (len(cands) == 0) {
+    return { status: 400, type: "application/json",
+             body: stringify({ error: "unknown model: " + model, known: keys(ROUTES) }) };
+  }
+  // 流式：挑第一个候选（priority 1），proxy_stream + on_chunk 逐帧协议适配。
+  // ⚠️ 中途 failover 不做（流已开始无法切上游）；健康状态机是真实网关的事。
+  if (bool(get(ob, "stream", false))) {
+    let c = by_priority(cands)[0];
+    let base = str(get(c, "base", ""));
+    let adapter = str(get(c, "adapter", "openai"));
+    let path = base + "/chat/completions";
+    let body_up = stringify(ob);
+    if (adapter == "anthropic") {
+      path = base + "/messages";
+      let ar = to_anthropic(ob);          // OpenAI 请求 → Anthropic 请求
+      put(ar, "stream", true);
+      body_up = stringify(ar);
+      let st = { pt: 0, buf: "" };        // 闭包捕获的翻译状态（map 原地突变）
+      return { proxy_stream: {
+        url: path, method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body_up, timeout: 300, allow_private: true,
+        on_chunk: func(chunk) { return translate_stream(st, chunk); },
+      }};
+    }
+    // openai 直连：真流式透传（无协议转换）
+    return { proxy_stream: {
+      url: path, method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body_up, timeout: 300, allow_private: true,
+    }};
+  }
+  let failures = [];
+  for (c in by_priority(cands)) {
+    let r = call_provider(c, ob);
+    if (r.ok) {
+      return { status: int(r.status), type: "application/json", body: str(r.body) };
+    }
+    push(failures, { provider: r.provider, model: r.model, status: int(r.status), err: str(r.err) });
+  }
+  // 全部候选失败 → 502，带失败明细（真实网关还会做健康状态机：连续失败→冷却→半开探活）
+  return { status: 502, type: "application/json",
+           body: stringify({ error: "all providers failed for model " + model, failures: failures }) };
+};
+
+// 查看路由表 + 当前候选
+get "/api/routes", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ routes: ROUTES }) };
+};
+
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "route-poc" }) };
+};
+
+print("poc/route-poc.lume: on :" + str(lc_port) + "  (mock providers 127.0.0.1:18210)");
+print("  POST /v1/chat/completions {model:smart}       → failover openai-a→b；touch .fail-a 验证");
+print("  POST /v1/chat/completions {model:claude-route} → OpenAI↔Anthropic 协议适配");
+run();

@@ -1,0 +1,200 @@
+// ============================================================================
+// poc/gemini-poc.lume —— Google Gemini（generateContent）协议适配 PoC
+//
+// 目的：验证 tsm-hub 的**非 OpenAI 协议**里 Google 这一族——Gemini 的
+// `generateContent` / `streamGenerateContent`，认证用 `x-goog-api-key`（非 SigV4），
+// 请求/响应形状与 OpenAI 完全不同（contents[].parts[].text / candidates[] /
+// usageMetadata.promptTokenCount）。流式用 on_chunk 做 Gemini SSE→OpenAI SSE
+// 逐帧改写（证明 on_chunk 不限于 Anthropic）。
+//
+// 与 gateway/route-poc/bedrock-poc 的分工：
+//   - gateway.lume      网关骨架（鉴权/计费/审计/限流/流式）
+//   - route-poc.lume    路由 + failover + OpenAI↔Anthropic 适配
+//   - bedrock-poc.lume  SigV4 + OpenAI↔Bedrock Converse 适配
+//   - gemini-poc.lume   x-goog-api-key + OpenAI↔Gemini（非流式 + 流式）适配（本文件）
+//
+// 上游用 poc/mock_gemini.py（校验 x-goog-api-key，无/错 → 403）。跑法：
+//   POC_GOOGLE_KEY=test-google-api-key python3 poc/mock_gemini.py 18260 &
+//   LUME_PORT=18261 ./vendor/lume/bin/lume poc/gemini-poc.lume &
+//   curl -s http://127.0.0.1:18261/v1/chat/completions \
+//     -H 'Content-Type: application/json' \
+//     -d '{"model":"gemini-2.0-flash","messages":[{"role":"user","content":"hi"}]}'
+//   # 流式：
+//   curl -N ... -d '{"model":"gemini-2.0-flash","stream":true,"messages":[...]}'
+// ============================================================================
+
+let GOOGLE_KEY = env("POC_GOOGLE_KEY");
+if (GOOGLE_KEY == null) { GOOGLE_KEY = "test-google-api-key"; }
+let UPSTREAM = env("POC_UPSTREAM");
+if (UPSTREAM == null) { UPSTREAM = "http://127.0.0.1:18260"; }
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18261"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+}
+
+// ---- 协议适配：OpenAI 请求 → Gemini generateContent 请求 ----
+// OpenAI: {model, messages:[{role,content}], max_tokens?, temperature?}
+// Gemini: {contents:[{role,parts:[{text}]}], systemInstruction?, generationConfig?}
+func to_gemini(ob) {
+  let contents = [];
+  let sys_parts = [];
+  for (m in get(ob, "messages", [])) {
+    let role = str(get(m, "role", "user"));
+    let content = str(get(m, "content", ""));
+    if (role == "system") { push(sys_parts, { text: content }); }
+    else { push(contents, { role: role, parts: [{ text: content }] }); }
+  }
+  let out = { contents: contents };
+  if (len(sys_parts) > 0) { put(out, "systemInstruction", { parts: sys_parts }); }
+  let gc = {};
+  let mt = get(ob, "max_tokens", null);
+  if (mt != null) { put(gc, "maxOutputTokens", int(mt)); }
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(gc, "temperature", t); }
+  if (len(keys(gc)) > 0) { put(out, "generationConfig", gc); }
+  return out;
+}
+
+// ---- 协议适配：Gemini 响应 → OpenAI 响应 ----
+// Gemini: {candidates:[{content:{parts:[{text}]}, finishReason}], usageMetadata:{...}}
+// OpenAI: {choices:[{message:{content}, finish_reason}], usage:{prompt,completion,total}}
+func from_gemini(gr, model) {
+  let cands = get(gr, "candidates", []);
+  let content = "";
+  let finish = "stop";
+  if (len(cands) > 0) {
+    let parts = get(get(cands[0], "content", {}), "parts", []);
+    if (len(parts) > 0) { content = str(get(parts[0], "text", "")); }
+    let fr = str(get(cands[0], "finishReason", "STOP"));
+    if (fr == "MAX_TOKENS") { finish = "length"; }
+    else if (fr == "SAFETY") { finish = "content_filter"; }
+    else { finish = "stop"; }
+  }
+  let um = get(gr, "usageMetadata", {});
+  let pt = int(get(um, "promptTokenCount", 0));
+  let ct = int(get(um, "candidatesTokenCount", 0));
+  return {
+    id: "gemini-" + str(now()),
+    object: "chat.completion",
+    model: str(model),
+    choices: [{ index: 0, message: { role: "assistant", content: content },
+                finish_reason: finish }],
+    usage: { prompt_tokens: pt, completion_tokens: ct,
+             total_tokens: int(get(um, "totalTokenCount", pt + ct)) },
+  };
+}
+
+// ---- 流式协议适配：Gemini SSE → OpenAI SSE（on_chunk 逐帧改写）----
+// Gemini 帧：{candidates:[{content:{parts:[{text}]}}]}（内容增量）或
+//   {candidates:[{finishReason:"STOP"}], usageMetadata:{...}}（末尾）。
+// OpenAI：choices[].delta.content + 末尾 usage + [DONE]。st 缓冲半帧。
+func translate_gemini_frame(frame, st) {
+  let payload = trim(replace(frame, "data: ", ""));
+  let pj = try(() => json(payload));
+  if (pj.err != null) { return ""; }
+  let ob = pj.ok;
+  let um = get(ob, "usageMetadata", null);
+  if (um != null) {
+    let pt = int(get(um, "promptTokenCount", 0));
+    let ct = int(get(um, "candidatesTokenCount", 0));
+    return "data: " + stringify({
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: pt, completion_tokens: ct,
+               total_tokens: int(get(um, "totalTokenCount", pt + ct)) },
+    }) + "\n\n" + "data: [DONE]\n\n";
+  }
+  let cands = get(ob, "candidates", []);
+  if (len(cands) > 0) {
+    let parts = get(get(cands[0], "content", {}), "parts", []);
+    if (len(parts) > 0) {
+      let txt = str(get(parts[0], "text", ""));
+      if (len(txt) > 0) {
+        return "data: " + stringify({
+          choices: [{ index: 0, delta: { content: txt }, finish_reason: null }],
+        }) + "\n\n";
+      }
+    }
+  }
+  return "";
+}
+
+func translate_gemini_stream(st, chunk) {
+  put(st, "buf", str(get(st, "buf", "")) + str(chunk));
+  let buf = str(get(st, "buf", ""));
+  let parts = split(buf, "\n\n");
+  let n = len(parts);
+  let complete = n - 1;
+  let keep = parts[n - 1];
+  if (len(buf) >= 2 and substr(buf, len(buf) - 2, 2) == "\n\n") { complete = n - 1; keep = ""; }
+  put(st, "buf", keep);
+  let out = "";
+  for (i in range(complete)) {
+    let frame = trim(parts[i]);
+    if (len(frame) == 0) { continue; }
+    out = out + translate_gemini_frame(frame, st);
+  }
+  return out;
+}
+
+// ---- 客户端面：OpenAI 兼容 /v1/chat/completions → Gemini ----
+post "/v1/chat/completions", (req) => {
+  let pj = try(() => json(str(get(req, "body", "{}"))));
+  if (pj.err != null) {
+    return { status: 400, type: "application/json", body: stringify({ error: "invalid json body" }) };
+  }
+  let ob = pj.ok;
+  let model = str(get(ob, "model", ""));
+  if (len(model) == 0) {
+    return { status: 400, type: "application/json", body: stringify({ error: "missing model" }) };
+  }
+  let want_stream = bool(get(ob, "stream", false));
+  let gbody = stringify(to_gemini(ob));
+
+  if (want_stream) {
+    // Gemini 流式：proxy_stream + on_chunk 逐帧改写（Gemini SSE → OpenAI SSE）
+    let st = { buf: "" };
+    return { proxy_stream: {
+      url: UPSTREAM + "/v1beta/models/" + model + ":streamGenerateContent?alt=sse",
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": GOOGLE_KEY },
+      body: gbody, timeout: 300, allow_private: true,
+      on_chunk: func(chunk) { return translate_gemini_stream(st, chunk); },
+    }};
+  }
+
+  // 非流式：Gemini generateContent → 转回 OpenAI
+  let r = http_post(UPSTREAM + "/v1beta/models/" + model + ":generateContent", {
+    headers: { "Content-Type": "application/json", "x-goog-api-key": GOOGLE_KEY },
+    body: gbody, timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  let raw = str(get(r, "body", ""));
+  if (code == 0) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  if (code == 403) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "Gemini auth failed (x-goog-api-key): " + raw }) };
+  }
+  let gr = try(() => json(raw));
+  if (gr.err == null) { raw = stringify(from_gemini(gr.ok, model)); }
+  return { status: code, type: "application/json", body: raw };
+};
+
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "gemini-poc" }) };
+};
+
+print("poc/gemini-poc.lume: on :" + str(lc_port) + "  (mock gemini " + str(UPSTREAM) + ")");
+print("  POST /v1/chat/completions {model:gemini-2.0-flash,...}");
+print("    → x-goog-api-key → Gemini generateContent/streamGenerateContent → 转回 OpenAI");
+run();

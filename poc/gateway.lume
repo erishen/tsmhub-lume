@@ -1,0 +1,386 @@
+// ============================================================================
+// poc/gateway.lume —— 网关核心迁移 PoC
+//
+// 目的：验证 Lume 能否承载 tsm-hub 的「网关核心」职责（tsm-hub 未来下线的
+// 前置评估）。tsm-hub 的核心能力中，控制台层已由 tsmhub-lume 接管（见
+// ../src/api.lume），本 PoC 验证的是**网关本体**在 Lume 里能不能做：
+//
+//   1. Key 鉴权        sha256(key) + const_time_eq（常量时间比较，防时序侧信道）
+//   2. Key 生命周期    POST /api/admin/keys 发 key（只存 hash，明文只回一次）
+//   3. 协议转发        OpenAI 兼容：POST /v1/chat/completions（非流式 + 流式）
+//   4. 流式透传        proxy_stream 信封（真流式，不缓冲整响应）
+//   5. 用量计费        解析 usage → 按单价算 cost → SQLite 持久化（sql_write）
+//   6. 配额限流        per-key RPM 滑动窗口 + 日 token/cost 配额
+//   7. 审计            每次鉴权/写操作落 SQLite
+//
+// 这不是完整网关（无路由表/多 provider 故障转移/13+ 协议适配），而是验证
+// 「Lume 能否承载 tsm-hub 网关的骨架职责」的最小切片。跑完看 poc/README.md
+// 的「结论」——它明确列出哪些能做、哪些是缺口。
+//
+// 运行（自包含，绑回环，不碰生产数据）：
+//   cd work/golang/tsmhub-lume
+//   LUME_PORT=18199 ./vendor/lume/bin/lume poc/gateway.lume
+//   另开终端：
+//     # 发一个管理 key（返回明文，只此一次）
+//     curl -s -X POST http://127.0.0.1:18199/api/admin/keys \
+//       -H 'Content-Type: application/json' -d '{"name":"demo"}'
+//     # 用它调网关（非流式，走真上游；上游默认 tsm-hub:9070，可 POC_UPSTREAM 换）
+//     curl -s http://127.0.0.1:18199/v1/chat/completions \
+//       -H "Authorization: Bearer <sk-...>" -H 'Content-Type: application/json' \
+//       -d '{"model":"smart","messages":[{"role":"user","content":"hi"}]}'
+//     # 流式
+//     curl -N http://127.0.0.1:18199/v1/chat/completions \
+//       -H "Authorization: Bearer <sk-...>" -H 'Content-Type: application/json' \
+//       -d '{"model":"smart","stream":true,"messages":[{"role":"user","content":"hi"}]}'
+//     # 用量/审计
+//     curl -s http://127.0.0.1:18199/api/admin/usage
+//     curl -s http://127.0.0.1:18199/api/admin/audit
+// ============================================================================
+
+// ---- 配置（全部可 env 覆盖，默认指向本机 tsm-hub，无真实密钥风险）----
+let POC_UPSTREAM = env("POC_UPSTREAM");
+if (POC_UPSTREAM == null) { POC_UPSTREAM = "http://127.0.0.1:9070/v1"; }
+let POC_DB = env("POC_DB");
+if (POC_DB == null) { POC_DB = ".data/poc-gateway.db"; }
+// 单价（USD / 1K tokens），PoC 用固定值；真实网关按模型表配。
+let PRICE_INPUT = env("POC_PRICE_INPUT");
+if (PRICE_INPUT == null) { PRICE_INPUT = "0.001"; }
+let PRICE_OUTPUT = env("POC_PRICE_OUTPUT");
+if (PRICE_OUTPUT == null) { PRICE_OUTPUT = "0.002"; }
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18199"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+  // 不启用 Basic Auth：PoC 的鉴权是「业务 key 层」，不是站点认证。
+  // 真实网关对外部署仍需 HTPASSWD_FILE 或反向代理。
+}
+
+// ---- SQLite：key 表 / 用量表 / 审计表（两参形式显式指定库路径，自包含）----
+// ⚠️ Lume 的 sqlite 层只打开已存在的库文件，不自动建库。先用 write_file 引导
+// 一个 0 字节文件（sqlite 视为空库），再 create table。库路径相对 CWD。
+func init_db() {
+  if (read_file(POC_DB) == null) { write_file(POC_DB, ""); }
+  sql_write(POC_DB, "create table if not exists poc_keys (" +
+    "id text primary key, name text, key_hash text, enabled int, " +
+    "rpm int, daily_tokens int, daily_cost_usd real, created_at text)");
+  sql_write(POC_DB, "create table if not exists poc_usage (" +
+    "id integer primary key autoincrement, key_id text, ts text, model text, " +
+    "prompt_tokens int, completion_tokens int, total_tokens int, cost_usd real)");
+  sql_write(POC_DB, "create table if not exists poc_audit (" +
+    "ts text, actor text, event text, detail text)");
+  // RPM 滑动窗口（SQLite 共享态：workers>1 时各进程内存不互通，必须用共享库）
+  sql_write(POC_DB, "create table if not exists poc_rpm (" +
+    "key_id text, ts int)");
+}
+
+// 审计落库（actor 传 key 前缀，事件串 detail 走 ? 绑定，注入安全）
+func audit(actor, event, detail) {
+  sql_write(POC_DB, "insert into poc_audit values (?, ?, ?, ?)",
+    [strftime("%Y-%m-%dT%H:%M:%SZ", now()), actor, event, detail]);
+}
+
+// ---- key 工具 ----
+// 请求头大小写不敏感取值（Lume req.headers 键名大小写不定）
+func header_ci(req, want) {
+  let hs = get(req, "headers", null);
+  if (hs == null) { return ""; }
+  for (k in keys(hs)) {
+    if (lower(k) == want) { return str(get(hs, k, "")); }
+  }
+  return "";
+}
+
+// 客户端 key 提取：Authorization: Bearer → X-Api-Key → ?api_key=
+func extract_key(req) {
+  let az = str(get(req, "authorization", ""));
+  if (len(az) >= 7 and substr(az, 0, 7) == "Bearer ") {
+    return substr(az, 7, len(az) - 7);
+  }
+  let xk = header_ci(req, "x-api-key");
+  if (len(xk) > 0) { return xk; }
+  let qp = get(req, "query_params", {});
+  return str(get(qp, "api_key", ""));
+}
+
+// 查询已存 key 行（by hash），返回 map 或 null
+func key_by_hash(hash) {
+  let rows = sql_query(POC_DB, "select * from poc_keys where key_hash = ?", [hash]);
+  if (len(rows) == 0) { return null; }
+  return rows[0];
+}
+
+func key_by_id(id) {
+  let rows = sql_query(POC_DB, "select * from poc_keys where id = ?", [id]);
+  if (len(rows) == 0) { return null; }
+  return rows[0];
+}
+
+// 鉴权：sha256(提供的 key) 与库中 hash 常量时间比较。返回 key 行或 null。
+func authenticate(req) {
+  let provided = extract_key(req);
+  if (len(provided) == 0) { return null; }
+  let h = sha256(provided);
+  let rows = sql_query(POC_DB, "select * from poc_keys");
+  for (r in rows) {
+    if (int(get(r, "enabled", 1)) == 1 and const_time_eq(str(get(r, "key_hash", "")), h)) {
+      return r;
+    }
+  }
+  return null;
+}
+
+// ---- 配额：per-key RPM 滑动窗口 + 日 token/cost 配额 ----
+// ⚠️ Lume 的 workers>1 是多进程（各自独立内存）。任何跨请求状态（限流/配额）
+// 都必须放共享库（SQLite）而不是进程内存——内存版只在 workers=1 时正确。
+// 这里用 SQLite 共享态实现 RPM，证明 workers>1 下也正确（PoC 单实例演示；
+// 多实例/高并发需再加 lock_file 串行化，见 poc/README.md「结论」）。
+func rate_ok(key) {
+  let rpm = int(get(key, "rpm", 0));
+  if (rpm <= 0) { return true; }  // 0 = 不限
+  let id = str(get(key, "id", ""));
+  let now_s = int(now());
+  // 清理 60s 前的窗口记录，再数当前窗口（SQLite 自身串行化写，够 PoC 用）
+  sql_write(POC_DB, "delete from poc_rpm where key_id = ? and ts < ?", [id, now_s - 60]);
+  let rows = sql_query(POC_DB,
+    "select count(*) as n from poc_rpm where key_id = ? and ts >= ?", [id, now_s - 60]);
+  if (int(get(rows[0], "n", 0)) >= rpm) { return false; }
+  sql_write(POC_DB, "insert into poc_rpm (key_id, ts) values (?, ?)", [id, now_s]);
+  return true;
+}
+
+func quota_ok(key) {
+  let id = str(get(key, "id", ""));
+  let day = strftime("%Y-%m-%d", now());
+  let dt = int(get(key, "daily_tokens", 0));
+  let dc = float(get(key, "daily_cost_usd", 0.0));
+  if (dt > 0 or dc > 0.0) {
+    let rows = sql_query(POC_DB,
+      "select coalesce(sum(total_tokens),0) as tok, coalesce(sum(cost_usd),0) as cost " +
+      "from poc_usage where key_id = ? and substr(ts,1,10) = ?", [id, day]);
+    let used_tok = int(get(rows[0], "tok", 0));
+    let used_cost = float(get(rows[0], "cost", 0.0));
+    if (dt > 0 and used_tok >= dt) { return false; }
+    if (dc > 0.0 and used_cost >= dc) { return false; }
+  }
+  return true;
+}
+
+// 用量：非流式响应里的 usage → 计费 → 落库
+func account(key, model, usage) {
+  if (usage == null) { return; }
+  let pt = int(get(usage, "prompt_tokens", 0));
+  let ct = int(get(usage, "completion_tokens", 0));
+  let tt = int(get(usage, "total_tokens", pt + ct));
+  let cost = (float(pt) * float(PRICE_INPUT) + float(ct) * float(PRICE_OUTPUT)) / 1000.0;
+  let id = str(get(key, "id", ""));
+  sql_write(POC_DB,
+    "insert into poc_usage (key_id, ts, model, prompt_tokens, completion_tokens, total_tokens, cost_usd) " +
+    "values (?, ?, ?, ?, ?, ?, ?)",
+    [id, strftime("%Y-%m-%dT%H:%M:%SZ", now()), str(model), pt, ct, tt, cost]);
+}
+
+// 从累积的 SSE 里找第一个带 usage 的 data: 行，返回 usage map（或 null）。
+// on_chunk 流拦截用它做**流式计费**：逐块累积 → [DONE] 时解析尾部 usage。
+func extract_usage_from_sse(acc) {
+  let lines = split(acc, "\n");
+  for (ln in lines) {
+    let l = str(ln);
+    if (contains(l, "\"usage\"")) {
+      let payload = trim(replace(l, "data: ", ""));  // 剥 SSE 帧前缀
+      let pj = try(() => json(payload));
+      if (pj.err == null) {
+        let u = get(pj.ok, "usage", null);
+        if (u != null) { return u; }
+      }
+    }
+  }
+  return null;
+}
+
+// ---- 统一 401 响应 ----
+func unauthorized() {
+  return {
+    status: 401,
+    type: "application/json",
+    body: stringify({ error: { message: "invalid or missing key", type: "invalid_request_error" } }),
+  };
+}
+
+// ============================================================================
+// 管理面：key 生命周期（模拟 tsm-hub /api/admin/* 的最小切片）
+// ============================================================================
+
+// 发 key：只存 sha256，明文只在本次响应返回一次
+post "/api/admin/keys", (req) => {
+  init_db();
+  let body = json(str(get(req, "body", "{}")));
+  let name = str(get(body, "name", "poc-key"));
+  // PoC：sk-poc- 前缀，真实网关用 sk-tr-（tsm-hub 前缀）
+  let plain = "sk-poc-" + substr(sha256(str(now()) + name), 0, 32);
+  let id = "key-" + str(now());
+  sql_write(POC_DB,
+    "insert into poc_keys (id, name, key_hash, enabled, rpm, daily_tokens, daily_cost_usd, created_at) " +
+    "values (?, ?, ?, 1, 0, 0, 0.0, ?)",
+    [id, name, sha256(plain), strftime("%Y-%m-%dT%H:%M:%SZ", now())]);
+  audit("admin", "key.issue", name);
+  return {
+    status: 201,
+    type: "application/json",
+    body: stringify({
+      ok: true, id: id, name: name, key: plain,  // key 只此一次
+      hint: "只存 sha256；key 不再可恢复",
+    }),
+  };
+};
+
+// 列 key（不含明文）
+get "/api/admin/keys", (req) => {
+  init_db();
+  let rows = sql_query(POC_DB,
+    "select id, name, enabled, rpm, daily_tokens, daily_cost_usd, created_at from poc_keys");
+  return { status: 200, type: "application/json", body: stringify({ keys: rows }) };
+};
+
+// 用量聚合（按 key / 按日）
+get "/api/admin/usage", (req) => {
+  init_db();
+  let by_key = sql_query(POC_DB,
+    "select key_id, sum(prompt_tokens) pt, sum(completion_tokens) ct, " +
+    "sum(total_tokens) tt, sum(cost_usd) cost, count(*) n from poc_usage group by key_id");
+  let by_day = sql_query(POC_DB,
+    "select substr(ts,1,10) day, sum(total_tokens) tt, sum(cost_usd) cost " +
+    "from poc_usage group by substr(ts,1,10) order by day desc limit 30");
+  return { status: 200, type: "application/json", body: stringify({ by_key: by_key, by_day: by_day }) };
+};
+
+get "/api/admin/audit", (req) => {
+  init_db();
+  let rows = sql_query(POC_DB, "select * from poc_audit order by ts desc limit 100");
+  return { status: 200, type: "application/json", body: stringify({ audit: rows }) };
+};
+
+// 健康
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "poc-gateway" }) };
+};
+
+// ============================================================================
+// 客户端面：OpenAI 兼容 /v1/*（鉴权 + 转发 + 流式 + 计费）
+// ============================================================================
+
+// 模型列表：透传上游 /v1/models（证明 GET 转发 + 鉴权）
+get "/v1/models", (req) => {
+  let key = authenticate(req);
+  if (key == null) { return unauthorized(); }
+  let r = http_get(POC_UPSTREAM + "/models", {
+    headers: { "Accept": "application/json" },
+    timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  if (code == 0) {
+    return { status: 502, type: "application/json",
+      body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  return { status: code, type: str(get(get(r, "headers", {}), "content-type", "application/json")), body: str(get(r, "body", "")) };
+};
+
+// 聊天补全：非流式用 http_post（缓冲 → 可解析 usage 计费），流式用 proxy_stream。
+post "/v1/chat/completions", (req) => {
+  let key = authenticate(req);
+  if (key == null) {
+    audit("unknown", "auth.fail", extract_key(req) + " (bad key)");
+    return unauthorized();
+  }
+  if (!rate_ok(key)) {
+    return { status: 429, type: "application/json",
+      body: stringify({ error: { message: "rate limit exceeded (rpm)", type: "rate_limit_error" } }) };
+  }
+  if (!quota_ok(key)) {
+    return { status: 429, type: "application/json",
+      body: stringify({ error: { message: "daily quota exceeded", type: "quota_error" } }) };
+  }
+
+  let body = str(get(req, "body", "{}"));
+  let want_stream = false;
+  let model = "smart";
+  let pj = try(() => json(body));
+  if (pj.err == null) {
+    model = str(get(pj.ok, "model", "smart"));
+    want_stream = bool(get(pj.ok, "stream", false));
+  }
+
+  // 上游请求：PoC 用上游的 key 由 POC_UPSTREAM_KEY 注入（真实网关用路由表配 provider key）。
+  // 这里演示 Lume 作为网关在**自己这层**做鉴权/计费，上游凭据仍留服务端。
+  let up_key = env("POC_UPSTREAM_KEY");
+  if (up_key == null) { up_key = ""; }
+  let hdrs = { "Content-Type": "application/json", "Accept": "application/json" };
+  if (len(up_key) > 0) { put(hdrs, "Authorization", "Bearer " + up_key); }
+
+  if (want_stream) {
+    // 流式：proxy_stream 真流式 + on_chunk 流拦截。on_chunk 逐块回调，DSL 能
+    // 看到每个上游块——累积 SSE，[DONE] 时解析尾部 usage 计费（原缺口，已补）。
+    // ⚠️ Lume 闭包不捕获 let 绑定（赋值不向外传播），但捕获 map 引用——用
+    // st 原地 put 突变即可跨块累积（见 poc/on-chunk-test.lume）。
+    let st = { key: key, model: model, accum: "", billed: false };
+    return {
+      proxy_stream: {
+        url: POC_UPSTREAM + "/chat/completions",
+        method: "POST",
+        headers: hdrs,
+        body: body,
+        timeout: 300,
+        allow_private: true,
+        on_chunk: func(chunk) {
+          put(st, "accum", str(get(st, "accum", "")) + str(chunk));
+          // [DONE] 已到且还没计过费 → 解析 usage 计费（只一次）
+          if (contains(str(get(st, "accum", "")), "[DONE]") and not bool(get(st, "billed", false))) {
+            put(st, "billed", true);
+            let u = extract_usage_from_sse(str(get(st, "accum", "")));
+            if (u != null) {
+              account(get(st, "key"), str(get(st, "model", "smart")), u);
+              audit(str(get(get(st, "key"), "id", "")), "proxy.ok",
+                    str(get(st, "model", "smart")) + " streamed");
+            }
+          }
+          return chunk;  // 原样透传（计费不改变响应）
+        },
+      },
+    };
+  }
+
+  // 非流式：缓冲整响应 → 提取 usage 计费
+  let r = http_post(POC_UPSTREAM + "/chat/completions", {
+    headers: hdrs, body: body, timeout: 300, allow_private: true, max_bytes: 33554432,
+  });
+  let code = int(get(r, "status", 0));
+  let raw = str(get(r, "body", ""));
+  if (code == 0) {
+    audit(str(get(key, "id", "")), "proxy.fail", "upstream unreachable");
+    return { status: 502, type: "application/json",
+      body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  // 计费：解析 usage
+  let usage = null;
+  let pu = try(() => json(raw));
+  if (pu.err == null) { usage = get(pu.ok, "usage", null); }
+  if (usage != null) {
+    account(key, model, usage);
+    audit(str(get(key, "id", "")), "proxy.ok", model + " used");
+  }
+  return { status: code, type: str(get(get(r, "headers", {}), "content-type", "application/json")), body: raw };
+};
+
+// 启动时建表一次（幂等；管理/聊天 handler 也会调，双保险）
+init_db();
+
+print("poc/gateway.lume: on :" + str(lc_port) + "  (upstream " + str(POC_UPSTREAM) + ", db " + str(POC_DB) + ")");
+print("  POST /api/admin/keys 发 key → POST /v1/chat/completions 用 key 调上游（流式+非流式）");
+print("  GET /api/admin/usage /api/admin/audit 看计费与审计");
+run();

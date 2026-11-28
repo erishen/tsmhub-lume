@@ -1,0 +1,198 @@
+// ============================================================================
+// poc/sagemaker-poc.lume —— AWS SageMaker Runtime 适配 PoC（第七个协议）
+//
+// SageMaker 与前面 6 个协议的根本区别：**没有统一 API 形状**。
+//   - 认证：AWS SigV4（机制已在 bedrock-poc.lume 验证，此处复用，service=sagemaker）
+//   - 端点：POST /endpoints/{endpoint}/invocations
+//   - 请求/响应：**模型特定**（HuggingFace TGI / JumpStart / 自定义容器各不相同）
+//
+// 本 PoC 验证的策略：**配置化 adapter**——每种模型只需在 ADAPTERS 里加一条
+//   {endpoint, request_shape, response_path}，网关按 request_shape 构造请求、
+//   按 response_path 从模型响应取文本，再包成 OpenAI 格式。新增模型 = 加配置 +
+//   一个构造分支，核心代码不动。
+//
+// 用两个形状截然不同的模型验证同一套框架：
+//   hf-tgi      -> 请求 {inputs, parameters:{max_new_tokens}}；响应 [{generated_text}]
+//   js-llama    -> 请求 {prompt, max_tokens, temperature}；响应 {outputs:[{text}], ...}
+//
+// ⚠️ 诚实缺口：SageMaker 模型响应**没有统一 usage/token 字段** → OpenAI usage 报 0；
+//   流式也是模型特定的（非统一 SSE）→ 本 PoC 只覆盖非流式。
+//
+// 上游用 poc/mock_sagemaker.py（验 SigV4 + 按 endpoint 返回模型特定形状）。跑法：
+//   POC_AWS_SECRET=... python3 poc/mock_sagemaker.py 18290 &
+//   LUME_PORT=18291 ./vendor/lume/bin/lume poc/sagemaker-poc.lume &
+//   curl -s http://127.0.0.1:18291/v1/chat/completions \
+//     -H 'Content-Type: application/json' \
+//     -d '{"model":"hf-tgi","messages":[{"role":"user","content":"hi"}]}'
+//   # 换 "model":"js-llama" 验证第二种形状；坏 secret → mock 拒签 → 502
+// ============================================================================
+
+let AWS_SECRET = env("POC_AWS_SECRET");
+if (AWS_SECRET == null) { AWS_SECRET = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"; }
+let AWS_ACCESS = env("POC_AWS_ACCESS");
+if (AWS_ACCESS == null) { AWS_ACCESS = "AKIDEXAMPLE"; }
+let AWS_REGION = env("POC_AWS_REGION");
+if (AWS_REGION == null) { AWS_REGION = "us-east-1"; }
+let UPSTREAM = env("POC_UPSTREAM");
+if (UPSTREAM == null) { UPSTREAM = "http://127.0.0.1:18290"; }
+
+let lc_port = env("LUME_PORT");
+if (lc_port == null) { lc_port = "18291"; }
+let lc_bind = env("LUME_BIND");
+if (lc_bind == null) { lc_bind = "127.0.0.1"; }
+
+// 模型 → SageMaker 适配配置：新增模型只加一条
+let ADAPTERS = {
+  "hf-tgi":   { endpoint: "hf-tgi-endpoint",        request_shape: "tgi",       response_path: "0.generated_text" },
+  "js-llama": { endpoint: "jumpstart-llama-endpoint", request_shape: "jumpstart", response_path: "outputs.0.text" },
+};
+
+server {
+  port = int(lc_port);
+  workers = 2;
+  bind = str(lc_bind);
+  docroot = "./www";
+}
+
+// ---- SigV4（与 bedrock-poc.lume 同实现；service 传 sagemaker）----
+func sigv4_sign(secret, access, region, service, method, uri, query,
+                sign_headers, payload, amz_date, date_stamp) {
+  let payload_hash = sha256(payload);
+  let H = sign_headers;
+  put(H, "x-amz-content-sha256", payload_hash);
+  put(H, "x-amz-date", amz_date);
+  let ckeys = keys(H);
+  sort(ckeys);
+  let canon_headers = "";
+  let signed = "";
+  let first = true;
+  for (k in ckeys) {
+    let v = str(get(H, k, ""));
+    canon_headers = canon_headers + lower(k) + ":" + trim(v) + "\n";
+    if (first) { signed = lower(k); first = false; }
+    else { signed = signed + ";" + lower(k); }
+  }
+  let canon_req = method + "\n" + uri + "\n" + query + "\n" +
+                  canon_headers + "\n" + signed + "\n" + payload_hash;
+  let scope = date_stamp + "/" + region + "/" + service + "/aws4_request";
+  let sts = "AWS4-HMAC-SHA256\n" + amz_date + "\n" + scope + "\n" + sha256(canon_req);
+  let kDate    = hex_decode(hmac_sha256("AWS4" + secret, date_stamp));
+  let kRegion  = hex_decode(hmac_sha256(kDate, region));
+  let kService = hex_decode(hmac_sha256(kRegion, service));
+  let kSigning = hex_decode(hmac_sha256(kService, "aws4_request"));
+  let signature = hmac_sha256(kSigning, sts);
+  return {
+    authorization: "AWS4-HMAC-SHA256 Credential=" + access + "/" + scope +
+      ", SignedHeaders=" + signed + ", Signature=" + signature,
+    signed: signed, payload_hash: payload_hash,
+  };
+}
+
+// ---- 按 request_shape 构造模型特定请求 ----
+func to_sagemaker(ob, shape) {
+  let msgs = get(ob, "messages", []);
+  let user_text = "";
+  let n = len(msgs);
+  if (n > 0) { user_text = str(get(msgs[n - 1], "content", "")); }
+  let mt = int(get(ob, "max_tokens", 128));
+  if (shape == "tgi") {
+    return stringify({ inputs: user_text, parameters: { max_new_tokens: mt } });
+  }
+  // jumpstart
+  let out = { prompt: user_text, max_tokens: mt };
+  let t = get(ob, "temperature", null);
+  if (t != null) { put(out, "temperature", t); }
+  return stringify(out);
+}
+
+// ---- 通用点分路径取值（支持数组下标，如 "0.generated_text" / "outputs.0.text"）----
+func get_path(ob, path) {
+  let cur = ob;
+  let segs = split(path, ".");
+  for (s in segs) {
+    if (cur == null) { return ""; }
+    // 注意：Lume 的 int("generated_text") 不报错而是返回 0，不能用 try 判断数字段。
+    // 用显式单字符数字判断（本 PoC 路径里的数组下标都是单个数字）。
+    if (len(s) == 1 and contains("0123456789", s)) {
+      let idx = int(s);
+      if (idx >= len(cur)) { return ""; }
+      cur = cur[idx];
+    } else {
+      cur = get(cur, s, null);
+    }
+  }
+  if (cur == null) { return ""; }
+  return str(cur);
+}
+
+// ---- 客户端面 ----
+post "/v1/chat/completions", (req) => {
+  let pj = try(() => json(str(get(req, "body", "{}"))));
+  if (pj.err != null) {
+    return { status: 400, type: "application/json", body: stringify({ error: "invalid json body" }) };
+  }
+  let ob = pj.ok;
+  let model = str(get(ob, "model", ""));
+  let ad = get(ADAPTERS, model, null);
+  if (ad == null) {
+    return { status: 400, type: "application/json",
+             body: stringify({ error: "unknown model (no sage adapter): " + model }) };
+  }
+
+  let endpoint = str(get(ad, "endpoint", ""));
+  let shape = str(get(ad, "request_shape", ""));
+  let response_path = str(get(ad, "response_path", ""));
+  let body = to_sagemaker(ob, shape);
+  let uri = "/endpoints/" + endpoint + "/invocations";
+
+  // SigV4：service=sagemaker；host 用 URL 派生的 wire 值（http_post 自动写 Host）
+  let amz_date = strftime("%Y%m%dT%H%M%SZ", now());
+  let date_stamp = substr(amz_date, 0, 8);
+  let host_value = "127.0.0.1:18290";
+  let sign_headers = { "content-type": "application/json", "host": host_value };
+  let signed = sigv4_sign(AWS_SECRET, AWS_ACCESS, AWS_REGION, "sagemaker",
+                          "POST", uri, "", sign_headers, body, amz_date, date_stamp);
+  let hdrs = {
+    "Content-Type": "application/json",
+    "x-amz-content-sha256": str(get(signed, "payload_hash", "")),
+    "x-amz-date": amz_date,
+    "Authorization": str(get(signed, "authorization", "")),
+  };
+  let r = http_post(UPSTREAM + uri, {
+    headers: hdrs, body: body, timeout: 30, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  let raw = str(get(r, "body", ""));
+  if (code == 0) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "upstream unreachable: " + str(get(r, "err", "")) }) };
+  }
+  if (code == 403) {
+    return { status: 502, type: "application/json",
+             body: stringify({ error: "SigV4 verification failed: " + raw }) };
+  }
+  let sr = try(() => json(raw));
+  if (sr.err == null) {
+    let text = get_path(sr.ok, response_path);
+    raw = stringify({
+      id: "sagemaker-" + str(now()),
+      object: "chat.completion",
+      model: model,
+      choices: [{ index: 0,
+                  message: { role: "assistant", content: text },
+                  finish_reason: "stop" }],
+      // SageMaker 模型响应无统一 usage 字段 → 报 0（诚实缺口）
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    });
+  }
+  return { status: code, type: "application/json", body: raw };
+};
+
+get "/healthz", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ ok: true, service: "sagemaker-poc" }) };
+};
+
+print("poc/sagemaker-poc.lume: on :" + str(lc_port) + "  (mock sagemaker " + str(UPSTREAM) + ")");
+print("  model=hf-tgi / js-llama → SigV4(service=sagemaker) → 模型特定形状 → OpenAI（usage=0）");
+print("  新增模型：在 ADAPTERS 加一条 + to_sagemaker 加一个 shape 分支即可");
+run();
