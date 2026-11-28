@@ -504,6 +504,32 @@ get "/lume/metrics", (req) => {
            body: metrics.render() };
 };
 
+// ---- fastpath 规则管理（LLM 产出声明式规则，Lume 解释执行，无代码执行面）----
+get "/api/edge/fastpath/rules", (req) => {
+  let raw = read_file(".data/fastpath-rules.json");
+  if (raw == null or str(raw) == "") { raw = "{\"rules\":[]}"; }
+  return { status: 200, type: "application/json", body: str(raw) };
+};
+
+post "/api/edge/fastpath/rules", (req) => {
+  let g = guard.check(req, "execute");
+  if (!get(g, "allowed", false)) { return deny(g); }
+  let body = str(get(req, "body", ""));
+  let j = try(() => json(body));
+  if (j.err != null) {
+    return { status: 400, type: "application/json",
+             body: stringify({ error: "invalid rule json" }) };
+  }
+  let rules = get(j.ok, "rules", null);
+  if (rules == null) {
+    return { status: 400, type: "application/json",
+             body: stringify({ error: "missing rules array" }) };
+  }
+  write_file(".data/fastpath-rules.json", stringify({ rules: rules }));
+  return { status: 200, type: "application/json",
+           body: stringify({ ok: true, count: len(rules) }) };
+};
+
 // ---- provider 健康视图（只读）----
 // 对齐 tsm-hub /api/admin/health 的失败/熔断/半开状态，供对账与排障。
 get "/api/edge/health", (req) => {

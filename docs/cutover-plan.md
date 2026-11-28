@@ -51,9 +51,14 @@
 >   count N to M）+ 当前时间；POSIX ERE 可选组会截断捕获，已改为独立模式。
 >   影子模式 `SHADOW_PROTOCOL=lume-fastpath` 对拍：`match=1`（字节一致）。
 >   算术/统计/单位/日期/进制/字数与动态 codegen 仍未实现。
-> - 步骤 4（**结论**：不内建 JS VM）Lume 无 JS 求值、容器无 node；31 个 goja 插件中
->   18 个可 DSL 直译、9 个用 `regex` groups、4 个复杂插件需手工移植；动态 codegen
->   保留在 tsm-hub，不强求迁移。`src/fastpath.lume` 已覆盖近期全部命中插件。
+> - 步骤 4（**结论修正：不内建 JS VM，也不走 goja；改为数据驱动规则**）
+>   核实 Lume DSL 无 `eval`/动态 import/exec（`interp.c:1568-1630` 内建表），
+>   LLM 产出的 Lume/JS 代码都无法在运行时执行。因此把 codegen 的产出从「代码」
+>   降级为「声明式规则 JSON」：`src/fastpath.lume` 从 `.data/fastpath-rules.json`
+>   读规则，支持 `exact`/`contains`/`prefix`/`regex` 四种匹配 + `{{N}}` 捕获组替换，
+>   无任意代码执行面。`GET/POST /api/edge/fastpath/rules`（写操作经 guard.execute
+>   闸门）供 LLM/管理端读写规则。内置规则优先，未命中才查数据规则，再未命中回落
+>   provider。验证：exact/contains/disabled/regex groups/闸门拦截全通过。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
 >     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。

@@ -1,13 +1,16 @@
-// src/fastpath.lume — tsm-hub fastpath 的 Lume DSL 实现（第一步：热插件 + 时间）
+// src/fastpath.lume — tsm-hub fastpath 的 Lume DSL 实现
 //
-// 当前覆盖 tsm-hub data/fastpath_plugins/ 中近期实际命中的两个 gen_*.js：
-//   gen_d602c09423: 纯问候 hi/hey/hello/你好/嗨 → 固定回复
-//   gen_ff5ed957d5: "count N to M" → 从 N 到 M 共几个数
-// 另加内置「现在几点/当前时间」。算术/统计/单位/日期/进制/字数与动态 codegen
-// 尚未实现（见 docs/cutover-plan.md 步骤 3）。
+// 两层：
+//   1. 内置规则（热插件 + 时间）——代码写死的确定性规则
+//   2. **数据驱动规则**（.data/fastpath-rules.json）——LLM 产出的声明式规则，
+//      Lume 解释执行，无 eval / 无 JS VM / 无任意代码执行面。
+//      规则格式：{"rules":[{"id":"...","match":"exact|regex|contains|prefix",
+//                          "triggers":["..."],"answer":"...","enabled":true}]}
+//      POSIX ERE（[0-9] 而非 \d，lower() 代替 (?i)）；regex 返回
+//      [{text,index,groups}]。answer 支持 {{1}} 占位符替换为 groups[0..]。
 //
-// POSIX ERE：用 [0-9] 而非 \d，用 lower() 代替 (?i)；regex(pat,text) 返回
-// [{text,index,groups}]，groups 为捕获组字符串列表。
+// 内置未命中才查数据规则；数据规则未命中返回 null（回落 provider）。
+// 算术/统计/单位/日期/进制/字数仍内置未覆盖（见 docs/cutover-plan.md）。
 
 func last_user_text(ob) {
   let msgs = get(ob, "messages", []);
@@ -58,5 +61,65 @@ export func reply(ob) {
     return { content: "现在是 " + d + "。", finish_reason: "stop", method: "time", usage: null };
   }
 
+  // 内置规则未命中 → 查 LLM 生成的数据驱动规则
+  return data_rules_reply(ob, text, low);
+}
+
+// ---- 数据驱动规则（LLM 产出 JSON，Lume 解释执行）----
+func rules_path() {
+  let p = env("FASTPATH_RULES_FILE");
+  if (p == null or str(p) == "") { return ".data/fastpath-rules.json"; }
+  return str(p);
+}
+
+func fill_answer(template, groups) {
+  let out = str(template);
+  for (i in range(len(groups))) {
+    let ph = "{{" + str(i + 1) + "}}";
+    out = replace(out, ph, str(get(groups, i, "")));
+  }
+  return out;
+}
+
+// 单条规则匹配：返回回答字符串或 null
+func match_rule(rule, text, low) {
+  if (!bool(get(rule, "enabled", true))) { return null; }
+  let kind = str(get(rule, "match", "exact"));
+  let triggers = get(rule, "triggers", []);
+  let answer = str(get(rule, "answer", ""));
+  let groups = [];
+
+  for (t in triggers) {
+    let pat = str(t);
+    if (kind == "exact") {
+      if (low == lower(pat)) { return fill_answer(answer, groups); }
+    } else if (kind == "contains") {
+      if (contains(low, lower(pat))) { return fill_answer(answer, groups); }
+    } else if (kind == "prefix") {
+      if (substr(low, 0, len(lower(pat))) == lower(pat)) { return fill_answer(answer, groups); }
+    } else if (kind == "regex") {
+      let m = regex(pat, text);   // 保留原大小写（正则可含大写模式）
+      if (len(m) > 0) {
+        groups = get(m[0], "groups", []);
+        return fill_answer(answer, groups);
+      }
+    }
+  }
+  return null;
+}
+
+func data_rules_reply(ob, text, low) {
+  let raw = read_file(rules_path());
+  if (raw == null or len(str(raw)) == 0) { return null; }
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  let rules = get(j.ok, "rules", []);
+  for (r in rules) {
+    let ans = match_rule(r, text, low);
+    if (ans != null) {
+      return { content: ans, finish_reason: "stop", method: "data-rule",
+               usage: null, rule_id: str(get(r, "id", "")) };
+    }
+  }
   return null;
 }
