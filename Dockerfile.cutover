@@ -1,4 +1,10 @@
-# 阶段 3 切换镜像：复用现有 tsmhub-lume 运行环境，只替换含内部头注入的 .lume 代码。
+# 阶段 3 容器 lume 升级：0.14.2 → 0.15.0（含 on_chunk / hex_decode）
 FROM tsmhub-lume:dev
+USER root
+RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
+ && apk add --no-cache sqlite-libs
+COPY lume-0.15.0-arm64 /usr/local/bin/lume
 COPY tsmhub_lume.lume /app/tsmhub_lume.lume
 COPY src /app/src
+RUN chown -R 10001:10001 /app
+USER 10001

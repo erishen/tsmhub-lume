@@ -17,9 +17,15 @@
 > `src/shadow.lume` 因此不再静态 import `bedrock`/`sagemaker` 适配器（需 0.15.0），
 > 但两文件保留，可在宿主 0.15.0 环境单独使用。
 >
-> **后续已补**：`src/billing.lume`（面向客户端 key 的计费/RPM/日额度，默认免费+不限），
-> 已在宿主 0.15.0 端到端验证（usage 落表、`429`/`402` 拒绝）。
-> ⚠️ 容器 0.14.2 下 `on_chunk` 被忽略，计费在该环境为 no-op；要生效需升级容器 lume。
+> **后续已补并完成上线**：
+> - `src/billing.lume`（面向客户端 key 的计费/RPM/日额度，默认免费+不限）；
+> - **容器 lume 已从 0.14.2 升级到 0.15.0**（含本次框架改动的 `on_chunk`/`hex_decode`）：
+>   因网络无法拉 release tarball，改在 arm64 alpine 容器内编译本仓 lume 工作树
+>   （清华 apk 镜像装 gcc/musl-dev/openssl-dev/sqlite-dev；另修 `builtins_fs.c`
+>   缺 `<fcntl.h>` 的 Linux 编译问题），产出二进制后用 `Dockerfile.cutover` 替换。
+> - 容器内端到端验证：带 usage 的 mock 请求 → `edge_usage_obs`/`lume_usage`/`lume_bill_audit`
+>   各落 1 条（1200/340/1540）。生产 fastpath 免费模型响应无 usage 帧，故账本为空属正常。
+> - 宿主已验证 `429`(RPM) / `402`(日额度) 拒绝路径。
 
 ## 1. 目标与边界
 
