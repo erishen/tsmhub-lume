@@ -1,0 +1,169 @@
+# 阶段 3 切换方案：Lume 成为计费权威，tsm-hub 退居执行面
+
+> 状态：**方案设计，待决策**。本文件不修改任何 tsm-hub 代码，也不重启容器。
+> 前置的 `-no-web` 7 文件改动与本文设计的新增改动，全部等用户批准后才应用。
+
+## 1. 目标与边界
+
+| 项 | 内容 |
+| --- | --- |
+| **目标** | 翻转当前假设「tsm-hub 是唯一鉴权/计费权威」→ **Lume 是唯一鉴权/计费权威** |
+| **tsm-hub 保留** | 路由、13+ 协议适配、能力执行、provider 健康 — 承重不变，15 provider 不断 |
+| **tsm-hub 让出** | per-key 鉴权、限流/额度、per-key 计费（逐步，靠开关灰度） |
+| **硬约束** | 任何会重启 tsm-hub 容器的动作都需用户明确批准；灰度期保持双跑可比对、可回滚 |
+
+## 2. 现状锚点（tsm-hub）
+
+| 链路 | 位置 | 说明 |
+| --- | --- | --- |
+| 主鉴权 | `internal/api/api.go:696-725` `authenticate()` | Bearer/X-Api-Key → 前缀校验 → hash 查库 → enabled/expired；**无 bypass/白名单分支** |
+| 限流/额度 | `api.go:599-618` + `internal/quota/limiter.go:134-175` | RPM 滑窗 + token/cost/daily；依赖 `Recorder` 内存聚合 |
+| 计费 | `internal/proxy/proxy.go:1048-1090` `account()` | 按真实上游模型查价 → 免费模型 cost=0（仍记流水）→ `rec.Record()` |
+| 服务间身份 | `internal/a2a/peer.go:187-231` `Peer.Verify()` | HMAC + query(node/ts/nonce/sig)，注册表可热撤销；**仅覆盖 `/peer/*` 能力面，不走 `/v1`** |
+| Key 结构 | `internal/store/model.go:322-348` | 无 role/scope/internal 字段；ID/Models/Quota/InjectSkills 被下游大量使用 |
+| 配置热重载 | `cmd/server/main.go:310-373` `watchConfig()` | 300ms debounce，仅 `config.json`；env/flag 固定 |
+
+**关键结论**：没有现成的「跳过鉴权/计费」开关；`key` 不能简单置零（ID/Models/Quota 被 `proxy.go:277`、`agent.go:140`、`limiter.go` 等使用），必须构造显式合成 key。
+
+## 3. 前置条件：网络隔离（需批准重启）
+
+现有的 `-no-web` 未应用 diff 已把 tsm-hub 的宿主端口 `19070` 注释掉，只留容器网络 `http://tsm-hub:9070`。这是「Lume 成为唯一外部入口」的前提——任何内部凭据方案都依赖「攻击者无法直连 tsm-hub」。
+
+⚠️ 应用该 diff **需要重启 tsm-hub 容器**。若用户不允许，则方案退化为「Lume 与 tsm-hub 都暴露」，内部 token 可被绕过，不建议切换。
+
+## 4. 切换点选型
+
+| 方案 | 做法 | 优点 | 风险 | 结论 |
+| --- | --- | --- | --- | --- |
+| A | 内部 header `X-Lume-Internal: <secret>`，常量时间比较 | 改动最小 | 静态 bearer，容器网内可伪造；泄漏即全量免费 | 备选 |
+| **B** | **复用 peer HMAC 给 `/v1` 请求签名** | 无新密钥、注册表可撤销节点、derived 模式防冒充 | 需重排 `handleOpenAI` 提前读 body；签名 scope 字节级一致 | **推荐** |
+| C | 全局 `config.json` 开关跳过鉴权/计费 | 热重载、无需改 Lume | 粒度粗，对所有来源生效 | 仅作灰度/回滚开关 |
+| D | `APIKey` 加 `Scope`/`BillingMode`，签发内部 key | 复用 key 生命周期、可精细控制 | 改动文件最多；丢失原 key 归因（需另加 header） | 后续可选 |
+| E | 新增无鉴权内部端点 | 语义清晰 | 新开无认证 HTTP 面，**风险最大** | 不推荐 |
+| F | 维持观测/影子（现状） | 零风险 | 不满足目标 | 当前状态 |
+
+**推荐组合 = B（身份）+ C-1（config.json 灰度开关）+ BilledBy 标记（对账）**。
+
+## 5. 详细设计
+
+### 5.1 身份：复用 peer HMAC 签 `/v1`
+
+Lume 侧（tsmhub-lume `src/api.lume` 转发 `/v1/*` 时）：
+
+```
+/v1/chat/completions?node=lume-gw&ts=<unix>&nonce=<rand>&sig=<hex>
+```
+
+- `sig = HMAC(peer_key, "POST "+path+"\n"+body)` — 与 `peer.go:175-178` 的 `scopePOST` **字节级一致**
+- `peer_key = HMAC(PEER_ROOT, "peer:lume-gw")`（derived 模式）或直接 `PEER_SHARED`
+- 复用 `a2a/peer.go:187-231` 的 `Verify(r, "POST", scope)`
+
+tsm-hub 侧改动：
+- `handleOpenAI`（`api.go:513`）**把读 body 提前到鉴权之前**（现为 627-638），否则无法验 body 签名
+- 在 `authenticate()` 之前加验签分支；通过后走 5.2 的合成 key
+
+> 备选 A：若担心 body 重排风险，改用 `X-Lume-Internal` header + `auth.ConstantTimeEqual`（`internal/auth/key.go:56-59`），代码量更小，但需更严格的网络隔离。
+
+### 5.2 合成内部 key（不可置零）
+
+```go
+// 在 authenticate() 的验签成功分支返回
+store.APIKey{
+    ID: "lume-internal", Name: "Lume gateway", Prefix: "sk-tr-",
+    Enabled: true,
+    Models: nil,               // nil = 不限制模型（由 Lume 侧限制）
+    Quota: store.Quota{},      // 0 = 不限；Lume 接管额度
+    InjectSkills: "off",       // 明确关闭，避免 agent 注入影响上游行为
+    AgentDisabled: true,       // agent 循环由 Lume 决定，tsm-hub 不再二次执行
+}
+```
+
+原客户端 key 通过 `X-Lume-Client-Key: sk-tr-xxxx…`（前缀）传给 tsm-hub，仅用于流水归因，不参与鉴权。
+
+### 5.3 鉴权/限流跳过
+
+- `api.go:595-598`：验签分支已替代 `authenticate()`，不再查库
+- `api.go:599-618`：跳过 `limiter.Check`（由 Lume 接管 RPM/额度）
+- `api.go:621-625`：跳过 `CheckWarn`
+
+### 5.4 计费跳过 + 对账标记
+
+`proxy.go:1048-1090` `account()` 开头分支：
+
+```go
+if key.ID == "lume-internal" {
+    // 保留 Record（token 统计与对账可用），但 cost=0，并标记由 Lume 计费
+    billedBy = "lume"
+    cost = 0
+}
+```
+
+给 `store.UsageRecord`（`model.go:373-401`）加 `BilledBy string`，聚合 `usage.go:184` 不受影响（新字段向后兼容）。这样：
+- tsm-hub admin 用量页仍能看到流量（token 维度）
+- Lume 的 `edge_usage_obs` 记真实计费
+- 双跑比对可按 `BilledBy` 区分，不会把「Lume 计费」误认为「免费模型 cost=0」
+
+⚠️ 若选完全不写 `Record`，`limiter.go` 的额度判断将永不触发，且 tsm-hub 用量页变空、失去对账数据源——**不推荐**。
+
+### 5.5 灰度开关（热重载）
+
+`store.Settings`（`internal/store/model.go:46-89`）加：
+
+```go
+BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
+```
+
+- 管理台 `GET/POST /api/admin/settings` 白名单加该字段（`admin.go:342-392`）
+- `watchConfig()` 300ms 内生效，可灰度/秒级回滚
+- **不用 env/flag**（需重启，且 `api.Options`/`proxy.New` 装配只在启动执行）
+
+## 6. 灰度策略
+
+| 阶段 | 配置 | 行为 | 验证点 | 回滚条件 |
+| --- | --- | --- | --- | --- |
+| 0 影子（**已完成**） | 默认 | tsm-hub 全权；Lume 只观测+影子比对 | `stream_totals.all_matched` 达标 | — |
+| 1 标记 | `billing_authority=shadow` | 双侧都记真实账，Lume 侧记 `BilledBy=shadow` | 连续 24h 对账零差异 | 任一差异 > 0.1% |
+| 2 计费迁移 | `billing_authority=lume` | tsm-hub `cost=0, BilledBy=lume`；Lume 真实计费 | Lume 账单与阶段 1 基线一致 | 账单偏差或 5xx 上升 |
+| 3 鉴权迁移 | 同阶段 2 + 验签分支生效 | tsm-hub 不再 per-key 鉴权/限流 | 原 key 直连返回 401（网络隔离生效） | provider 异常 |
+
+每阶段至少观察 24h，且**先在单个低流量 key 上灰度**（config.json 不支持按 key 的话，用内部 key 的 Models 白名单限制到一个模型）。
+
+## 7. 回滚
+
+- 把 `billing_authority` 切回 `"tsm-hub"` → 300ms 热重载恢复
+- ⚠️ 阶段 2/3 期间 Lume 已记的账单需做**冲正/对账标记**，否则用户看到双份或缺失
+- 网络隔离 diff 如需撤回，需重启容器（另行批准）
+
+## 8. 风险清单
+
+| 风险 | 缓解 |
+| --- | --- |
+| 静态内部凭据伪造（方案 A） | 优先 B（HMAC + 可撤销注册表）；配合网络隔离 |
+| 灰度期双重计费 / 零计费窗口 | 阶段 1 双侧真实记账 + `BilledBy` 标记 + 24h 对账 |
+| 额度语义漂移（token 额度仍卡、金额额度不卡） | 明确 Lume 接管额度；tsm-hub 侧 `limiter.Check` 一并跳过 |
+| `agent.go:97-100` 既有漏记 | 切换前补 `p.account()`，或明确接受该差异 |
+| 免费模型 `cost=0` 与「跳过计费 `cost=0`」不可区分 | `BilledBy` 字段区分 |
+| body 重排引入行为差异 | 用现有 `proxy_test.go` / `e2e_test.go` 回归；签名 scope 单测覆盖 |
+| 热重载边界（装配期配置） | 新开关只放 `Settings`，不进 `api.Options` |
+
+## 9. 需用户拍板的决策点
+
+1. **是否允许重启 tsm-hub 容器**以应用 `-no-web` + 新代码？（不允许则只能停在阶段 0）
+2. 身份方案：**B（peer HMAC，推荐）** 还是 **A（内部 header，改动最小）**？
+3. 计费跳过时是否**保留 `Record` + `BilledBy` 标记**？（推荐保留，用于对账）
+4. Lume 是否**接管额度/限流**？（推荐是；否则「计费权威」名不副实）
+5. 是否一并修复 `agent.go:97-100` 的既有漏记？
+
+## 10. 预估改动量
+
+| 仓库 | 文件 | 改动 |
+| --- | --- | --- |
+| tsm-hub | `internal/api/api.go` | 验签分支 + body 提前 + 跳过限流 |
+| tsm-hub | `internal/proxy/proxy.go` | `account()` 计费分支 + `BilledBy` |
+| tsm-hub | `internal/store/model.go` | `Settings.BillingAuthority` + `UsageRecord.BilledBy` |
+| tsm-hub | `internal/api/admin.go` | settings 白名单字段 |
+| tsm-hub | `internal/a2a/peer.go`（若需 `/v1` scope） | 复用现有 `Verify`，可能小改 |
+| tsmhub-lume | `src/api.lume` | `/v1/*` 转发注入 peer 签名 query |
+| 双方 | tests / docs | 单测 + e2e + 文档 |
+
+**全部改动预计 7-9 个文件，比前几阶段小；风险集中在灰度策略而非代码量。**
