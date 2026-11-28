@@ -1,0 +1,93 @@
+// src/edge.lume —— Lume 前置层「观测」模块（observation only）
+//
+// ⚠️ 职责边界（非常重要，勿越界）：
+//   - 本模块**不鉴权、不计费、不限流**。tsm-hub 仍是唯一鉴权/计费权威，
+//     并继续承担路由/协议/能力执行（承重墙不动）。
+//   - 它只在 /v1/* 流式响应尾部解析 usage，写入**独立的观测表**，用于与
+//     tsm-hub 的账单对账、以及为将来 Lume 接管入口积累数据面。
+//   - 因此不会出现「同一请求两个账本各扣一次费」的双重计费。
+//
+// 版本：on_chunk 是 lume 0.15.0 特性；在仓库锁定的 0.14.2 上 proxy_stream
+// 会忽略未知信封字段，观测自动降级为无数据，服务行为不变（天然兼容）。
+
+let EDGE_DB = env("EDGE_DB");
+if (EDGE_DB == null or EDGE_DB == "") { EDGE_DB = ".data/edge.db"; }
+
+export func init_db() {
+  // Lume sqlite 不自动建库：先写 0 字节文件引导（与 poc/gateway.lume 同模式）
+  if (read_file(EDGE_DB) == null) { write_file(EDGE_DB, ""); }
+  sql_write(EDGE_DB, "create table if not exists edge_audit (" +
+    "ts text, actor text, event text, detail text)");
+  sql_write(EDGE_DB, "create table if not exists edge_usage_obs (" +
+    "ts text, day text, key_prefix text, model text, " +
+    "prompt_tokens int, completion_tokens int, total_tokens int, " +
+    "cost_est real, source text)");
+}
+
+// 审计：detail 走 ? 绑定，避免 SQL 注入。actor 只记 key 前缀，不落明文。
+export func audit(actor, event, detail) {
+  sql_write(EDGE_DB, "insert into edge_audit values (?, ?, ?, ?)",
+    [strftime("%Y-%m-%dT%H:%M:%SZ", now()), str(actor), str(event), str(detail)]);
+}
+
+// 写一条观测用量（source 固定标记，明确不是账单）。
+func record_usage(key_prefix, model, pt, ct) {
+  let tt = pt + ct;
+  sql_write(EDGE_DB,
+    "insert into edge_usage_obs " +
+    "(ts, day, key_prefix, model, prompt_tokens, completion_tokens, total_tokens, cost_est, source) " +
+    "values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [strftime("%Y-%m-%dT%H:%M:%SZ", now()),
+     substr(strftime("%Y-%m-%dT%H:%M:%SZ", now()), 0, 10),
+     str(key_prefix), str(model), pt, ct, tt, 0.0, "lume_edge_observation"]);
+}
+
+// 从累积的 SSE 文本里找带 usage 的 data: 帧，返回 usage map（或 null）。
+func extract_usage(acc) {
+  let lines = split(acc, "\n");
+  for (ln in lines) {
+    let l = str(ln);
+    if (contains(l, "\"usage\"")) {
+      let payload = trim(replace(l, "data: ", ""));
+      let pj = try(() => json(payload));
+      if (pj.err == null) {
+        let u = get(pj.ok, "usage", null);
+        if (u != null) { return u; }
+      }
+    }
+  }
+  return null;
+}
+
+// on_chunk 回调：逐块累积，[DONE] 到达时解析 usage 落观测表，**原样返回块**。
+// st 是每请求独立的 map（闭包捕获 map 引用；Lume 闭包不捕获外层 let 绑定）。
+export func observe_chunk(st, chunk) {
+  put(st, "buf", str(get(st, "buf", "")) + str(chunk));
+  if (bool(get(st, "done", false))) { return chunk; }
+  if (contains(str(chunk), "[DONE]")) {
+    put(st, "done", true);
+    let u = extract_usage(str(get(st, "buf", "")));
+    if (u != null) {
+      record_usage(str(get(st, "key_prefix", "")), str(get(st, "model", "")),
+                   int(get(u, "prompt_tokens", 0)),
+                   int(get(u, "completion_tokens", 0)));
+      audit(str(get(st, "key_prefix", "")), "edge.observe",
+            str(get(st, "model", "")) + " streamed (observation only)");
+    }
+  }
+  return chunk;  // 透传：观测绝不改变上游响应
+}
+
+// 对账查询：按 key 前缀 / 按天聚合观测用量。
+export func usage(days) {
+  init_db();
+  let n = int(days);
+  if (n < 1 or n > 90) { n = 7; }
+  let by_key = sql_query(EDGE_DB,
+    "select key_prefix, model, sum(prompt_tokens) pt, sum(completion_tokens) ct, " +
+    "sum(total_tokens) tt, count(*) n from edge_usage_obs group by key_prefix, model");
+  let by_day = sql_query(EDGE_DB,
+    "select day, sum(total_tokens) tt, count(*) n from edge_usage_obs " +
+    "group by day order by day desc limit " + str(n));
+  return { by_key: by_key, by_day: by_day, source: "lume_edge_observation" };
+}

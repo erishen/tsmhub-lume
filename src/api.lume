@@ -12,6 +12,10 @@
 // SECRET / API_KEY / PASSWORD / CREDENTIAL 的变量，那些名字在 DSL 里恒为 null。
 // 上游是回环/私网地址，http_* 默认拒绝，因此显式 allow_private: true。
 
+// 观测钩子（observation only）：tsm-hub 仍是唯一鉴权/计费权威，这里只在
+// 流式响应尾部解析 usage 写入独立观测表，用于与上游对账。不计费、不限流。
+import "edge.lume" as edge;
+
 export func base() {
   let b = env("TSM_BASE");
   if (b == null) { return "http://127.0.0.1:9070"; }
@@ -212,9 +216,20 @@ export func client_stream(method, req) {
     return { status: 400, type: "application/json", body: stringify({ error: "invalid path" }) };
   }
   let auth = client_auth(req);
-  let m = { url: base() + path, method: method, timeout: 300, allow_private: true };
-  put(m, "headers", { "Accept": "application/json", "Authorization": "Bearer " + auth });
   let b = get(req, "body", null);
+  // 每请求独立的观测状态。闭包捕获 st（map 引用）——Lume 闭包不捕获外层
+  // let 绑定，所以必须用 map 原地 put 才能跨块累积（见 poc/on-chunk-test.lume）。
+  // key 只记前缀，不把明文凭据写进库。
+  let st = { buf: "", done: false, key_prefix: substr(auth, 0, 12), model: "" };
+  if (b != null) {
+    let bj = try(() => json(str(b)));
+    if (bj.err == null) { put(st, "model", str(get(bj.ok, "model", ""))); }
+  }
+  let m = {
+    url: base() + path, method: method, timeout: 300, allow_private: true,
+    on_chunk: func(chunk) { return edge.observe_chunk(st, chunk); },
+  };
+  put(m, "headers", { "Accept": "application/json", "Authorization": "Bearer " + auth });
   if (b != null) { put(m, "body", str(b)); }
   return { proxy_stream: m };
 }

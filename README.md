@@ -189,6 +189,25 @@ LLM app/client  --X-Api-Key / Authorization: Bearer: sk-tr-…-->  Lume /v1/*  -
 >
 > ✅ **Float precision (lume v0.14.2)**: lume's `stringify`/`str()`/`print()` use `lume_fmt_double` (shortest round-trip, aligned with Go's json), so `cost_usd`/`error_rate` are no longer truncated by `%g`. The admin plane's `/api/*` `proxy` also **passes the upstream JSON text through verbatim** (no re-serialization), and the aggregation endpoint `/api/overview` keeps full precision, matching the upstream.
 
+## Lume-side edge observability (stage 1)
+
+Streaming `POST /v1/*` responses are intercepted with `on_chunk` (lume 0.15.0): the
+trailing SSE `usage` is parsed and written to a **separate observation table** in
+`.data/edge.db` (override with `EDGE_DB`). Read it with:
+
+```
+GET /api/edge/usage?days=7
+→ {"by_key":[...],"by_day":[...],"source":"lume_edge_observation"}
+```
+
+> ⚠️ **This is not a second billing ledger.** Key auth, rate limiting and billing stay
+> with tsm-hub. Lume only *observes*: it records token counts with the key **prefix**
+> only (never the plaintext key), so the two ledgers can be reconciled before a future
+> cutover. `on_chunk` returns each chunk unchanged, so the client receives the
+> byte-identical upstream stream.
+> On the locked lume v0.14.2 the unknown `on_chunk` envelope field is ignored, so this
+> degrades to "no observation data" without changing any behavior — CI is unaffected.
+
 ## Write gate (lume-core)
 
 `src/guard.lume` imports `vendor/lume-core/lib/approval.lume` and uses its **separation-of-duties (SoD)** model. Actions are **mutually exclusive** (not a hierarchy): an executor cannot approve, and a final approver does not execute directly.
