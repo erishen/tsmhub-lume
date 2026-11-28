@@ -50,6 +50,11 @@ services:
       TSM_LUME_AUTH: ${TSM_LUME_AUTH:-}
       # 沙箱外部 MCP 服务；留空 = 不注册本地 execute_code（回落 tsm-hub 代理）
       SANDBOX_MCP_URL: ${SANDBOX_MCP_URL:-http://mcp-sandbox:8000}
+      # 主路径灰度：off(默认) | fastpath(仅规则命中走 Lume) | canary | on
+      LUME_SELF_ROUTE: ${LUME_SELF_ROUTE:-off}
+      LUME_SELF_ROUTE_KEYS: ${LUME_SELF_ROUTE_KEYS:-}
+      LUME_SELF_ROUTE_PCT: ${LUME_SELF_ROUTE_PCT:-0}
+      FASTPATH_RULES_FILE: ${FASTPATH_RULES_FILE:-/app/.data/fastpath-rules.json}
       # A2A peer 面（可选）：未设 PEER_ROOT/PEER_SHARED 时 /peer/* 天然 fail-closed(401)。
       # 与 tsm-hub 共用 PEER_ROOT 时，tsmh ub-lume 即成为可签名调用的能力节点。
       PEER_NAME: ${PEER_NAME:-tsmhub-lume}
