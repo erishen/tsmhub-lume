@@ -248,6 +248,27 @@ SHADOW_UPSTREAM=http://127.0.0.1:18225/anthropic SHADOW_STREAM=1 ...
 > `to_request` / `from_response` (and `parse_frame` for stream mode) and register it in
 > `src/shadow.lume`.
 
+## Lume-side billing & limits (`src/billing.lume`)
+
+Since Lume is now the auth authority, it also owns the **client-facing ledger** and
+per-key limits. Defaults are **free + unlimited** (zero behavior change) — opt in with:
+
+```
+LUME_RPM             requests/minute per key (0 = unlimited)
+LUME_DAILY_TOKENS    daily token cap per key (0 = unlimited)
+LUME_DAILY_COST      daily USD cap per key in millicents (0 = unlimited)
+LUME_PRICE_IN / OUT  prompt/completion price per 1K (default 0 = free models)
+```
+
+Usage is parsed from the streamed SSE tail via `on_chunk` and written to `lume_usage`
+in `EDGE_DB` (key **prefix** only, never plaintext). Over-limit requests get `429`
+(rate) / `402` (quota) **before** proxying upstream. Ledger: `GET /api/edge/billing`.
+
+> ⚠️ `on_chunk` requires lume 0.15.0. The production container currently pins v0.14.2,
+> so billing/limits are a no-op there (graceful degradation) until the container lume
+> is upgraded. tsm-hub still records its own `lume-internal` usage for cost attribution;
+> with all-free models (`cost=0`) there is no double charging.
+
 ## Write gate (lume-core)
 
 `src/guard.lume` imports `vendor/lume-core/lib/approval.lume` and uses its **separation-of-duties (SoD)** model. Actions are **mutually exclusive** (not a hierarchy): an executor cannot approve, and a final approver does not execute directly.

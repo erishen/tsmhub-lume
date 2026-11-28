@@ -16,6 +16,7 @@
 // 流式响应尾部解析 usage 写入独立观测表，用于与上游对账。不计费、不限流。
 import "edge.lume" as edge;
 import "shadow.lume" as shadow;
+import "billing.lume" as billing;
 
 // tsm-hub 内部入口凭据：上游开启 BillingAuthority=lume 后，Lume 转发 /v1/*
 // 注入此头，tsm-hub 用常量时间比较识别为「已由 Lume 鉴权」，跳过 per-key 校验。
@@ -239,6 +240,19 @@ export func client_stream(method, req) {
     let bj = try(() => json(str(b)));
     if (bj.err == null) { put(st, "model", str(get(bj.ok, "model", ""))); }
   }
+  // 限流/额度（默认不限，需 LUME_RPM / LUME_DAILY_* 开启）：
+  // Lume 已是鉴权权威，必须同时掌管额度；失败在转发前拒绝，不打扰上游。
+  if (method == "POST") {
+    let kp = str(get(st, "key_prefix", ""));
+    if (!billing.rate_ok(kp, billing.rpm_limit())) {
+      return { status: 429, type: "application/json",
+               body: stringify({ error: "rate_limited", type: "rate_limited" }) };
+    }
+    if (!billing.quota_ok(kp)) {
+      return { status: 402, type: "application/json",
+               body: stringify({ error: "quota_exhausted", type: "quota_exhausted" }) };
+    }
+  }
   // 影子比对（默认关闭）：只在 SHADOW_PROTOCOL/SHADOW_UPSTREAM 都设置时，
   // 同步发一份适配后的影子请求；主响应仍完全由 tsm-hub 决定。
   if (method == "POST" and shadow.enabled()) { shadow.prepare(req, st); }
@@ -246,6 +260,7 @@ export func client_stream(method, req) {
     url: base() + path, method: method, timeout: 300, allow_private: true,
     on_chunk: func(chunk) {
       edge.observe_chunk(st, chunk);
+      billing.observe_chunk(st, chunk);
       shadow.compare(st);
       return chunk;  // 主响应一个字节都不改
     },

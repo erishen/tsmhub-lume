@@ -1,0 +1,144 @@
+// src/billing.lume —— Lume 侧计费 / 额度 / 限流（面向客户端 key 的账本）
+//
+// ⚠️ 职责边界：
+//   - tsm-hub 侧仍记 usage（key_id=lume-internal）用于**成本归因**；
+//     本模块记的是**面向客户端 key 的账本**（只存 key 前缀，不落明文），
+//     二者用途不同。当前全部为免费模型（cost=0），不存在双重扣费。
+//   - 默认 RPM/额度/单价均为 0 = 不限 + 免费，开启需显式配置 env：
+//       LUME_RPM            每分钟请求数（0=不限）
+//       LUME_DAILY_TOKENS   每 key 每日 token 上限（0=不限）
+//       LUME_DAILY_COST     每 key 每日美元上限（0=不限，PoC 单价 * 1000）
+//       LUME_PRICE_IN       prompt 单价 per 1K（默认 0）
+//       LUME_PRICE_OUT      completion 单价 per 1K（默认 0）
+//   - 与 edge 观测共用 EDGE_DB（SQLite 共享态，workers>1 多进程安全）。
+//
+// ⚠️ 版本：依赖 on_chunk（lume 0.15.0）。容器锁定 0.14.2 时该回调被忽略，
+//    计费不发生（优雅降级为零账本），需升级容器 lume 才生效。
+
+let BILLING_DB = env("EDGE_DB");
+if (BILLING_DB == null or str(BILLING_DB) == "") { BILLING_DB = ".data/edge.db"; }
+
+func env_num(name, fallback) {
+  let v = env(name);
+  if (v == null or str(v) == "") { return fallback; }
+  let iv = try(() => int(str(v)));
+  if (iv.err == null) { return int(iv.ok); }
+  return fallback;
+}
+
+func env_float(name, fallback) {
+  let v = env(name);
+  if (v == null or str(v) == "") { return fallback; }
+  let fv = try(() => float(str(v)));
+  if (fv.err == null) { return float(fv.ok); }
+  return fallback;
+}
+
+export func rpm_limit() { return env_num("LUME_RPM", 0); }
+export func daily_tokens() { return env_num("LUME_DAILY_TOKENS", 0); }
+export func daily_cost() { return env_num("LUME_DAILY_COST", 0); }
+
+export func init_db() {
+  if (read_file(BILLING_DB) == null) { write_file(BILLING_DB, ""); }
+  sql_write(BILLING_DB, "create table if not exists lume_usage (" +
+    "ts text, day text, key_prefix text, model text, " +
+    "prompt_tokens int, completion_tokens int, total_tokens int, cost_usd real, source text)");
+  sql_write(BILLING_DB, "create table if not exists lume_rpm (" +
+    "key_prefix text, ts int)");
+  sql_write(BILLING_DB, "create table if not exists lume_bill_audit (" +
+    "ts text, key_prefix text, event text, detail text)");
+}
+
+// RPM 滑动窗口（SQLite 共享态：workers>1 时进程内存不互通，必须用共享库）
+export func rate_ok(key_prefix, rpm) {
+  let limit = int(rpm);
+  if (limit <= 0) { return true; }
+  let now_s = int(now());
+  sql_write(BILLING_DB, "delete from lume_rpm where ts < ?", [now_s - 60]);
+  let rows = sql_query(BILLING_DB,
+    "select count(*) n from lume_rpm where key_prefix = ?", [str(key_prefix)]);
+  if (len(rows) > 0 and int(get(rows[0], "n", 0)) >= limit) { return false; }
+  sql_write(BILLING_DB, "insert into lume_rpm values (?, ?)", [str(key_prefix), now_s]);
+  return true;
+}
+
+// 日额度：token / 美元（任一超限即拒）
+export func quota_ok(key_prefix) {
+  let dt = daily_tokens();
+  let dc = daily_cost();
+  if (dt <= 0 and dc <= 0) { return true; }
+  let day = substr(strftime("%Y-%m-%dT%H:%M:%SZ", now()), 0, 10);
+  let rows = sql_query(BILLING_DB,
+    "select sum(total_tokens) tt, sum(cost_usd) cost from lume_usage " +
+    "where key_prefix = ? and day = ?", [str(key_prefix), day]);
+  if (len(rows) == 0) { return true; }
+  let used_t = int(get(rows[0], "tt", 0));
+  let used_c = float(get(rows[0], "cost", 0.0));
+  if (dt > 0 and used_t >= dt) { return false; }
+  if (dc > 0 and used_c >= float(dc)) { return false; }
+  return true;
+}
+
+// 写一条计费流水（单价默认 0 = 免费模型；source 标记来源）
+func account(key_prefix, model, usage) {
+  if (usage == null) { return; }
+  let pt = int(get(usage, "prompt_tokens", 0));
+  let ct = int(get(usage, "completion_tokens", 0));
+  let tt = int(get(usage, "total_tokens", pt + ct));
+  let cost = (float(pt) * env_float("LUME_PRICE_IN", 0.0) +
+              float(ct) * env_float("LUME_PRICE_OUT", 0.0)) / 1000.0;
+  let ts = strftime("%Y-%m-%dT%H:%M:%SZ", now());
+  sql_write(BILLING_DB,
+    "insert into lume_usage (ts, day, key_prefix, model, prompt_tokens, completion_tokens, " +
+    "total_tokens, cost_usd, source) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [ts, substr(ts, 0, 10), str(key_prefix), str(model), pt, ct, tt, cost, "lume_billing"]);
+  sql_write(BILLING_DB, "insert into lume_bill_audit values (?, ?, ?, ?)",
+    [ts, str(key_prefix), "usage.recorded", str(model) + " tokens=" + str(tt)]);
+}
+
+// 从累积响应里提取 usage：流式找带 usage 的 data: 帧，非流式直接 json 解析
+func extract_usage(acc) {
+  if (contains(acc, "[DONE]")) {
+    let lines = split(acc, "\n");
+    for (ln in lines) {
+      let l = str(ln);
+      if (contains(l, "\"usage\"")) {
+        let payload = trim(replace(l, "data: ", ""));
+        let pj = try(() => json(payload));
+        if (pj.err == null) {
+          let u = get(pj.ok, "usage", null);
+          if (u != null) { return u; }
+        }
+      }
+    }
+    return null;
+  }
+  let j = try(() => json(acc));
+  if (j.err == null) { return get(j.ok, "usage", null); }
+  return null;
+}
+
+// on_chunk 回调：累积响应，拿到 usage 后计一次费，原样返回块
+export func observe_chunk(st, chunk) {
+  put(st, "bill_buf", str(get(st, "bill_buf", "")) + str(chunk));
+  if (bool(get(st, "billed", false))) { return; }
+  let u = extract_usage(str(get(st, "bill_buf", "")));
+  if (u != null) {
+    put(st, "billed", true);
+    account(str(get(st, "key_prefix", "")), str(get(st, "model", "")), u);
+  }
+}
+
+// 对账 / 管理查询：按 key / 按天聚合
+export func usage(days) {
+  init_db();
+  let n = int(days);
+  if (n < 1 or n > 90) { n = 7; }
+  let by_key = sql_query(BILLING_DB,
+    "select key_prefix, model, sum(prompt_tokens) pt, sum(completion_tokens) ct, " +
+    "sum(total_tokens) tt, sum(cost_usd) cost, count(*) n from lume_usage group by key_prefix, model");
+  let by_day = sql_query(BILLING_DB,
+    "select day, sum(total_tokens) tt, sum(cost_usd) cost, count(*) n " +
+    "from lume_usage group by day order by day desc limit " + str(n));
+  return { by_key: by_key, by_day: by_day, source: "lume_billing" };
+}
