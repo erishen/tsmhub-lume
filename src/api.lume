@@ -17,6 +17,8 @@
 import "edge.lume" as edge;
 import "shadow.lume" as shadow;
 import "billing.lume" as billing;
+import "fastpath.lume" as fastpath;
+import "router.lume" as router;
 
 // tsm-hub 内部入口凭据：上游开启 BillingAuthority=lume 后，Lume 转发 /v1/*
 // 注入此头，tsm-hub 用常量时间比较识别为「已由 Lume 鉴权」，跳过 per-key 校验。
@@ -27,6 +29,86 @@ func add_internal_auth(hdrs) {
     put(hdrs, "X-Lume-Internal", str(secret));
   }
   return hdrs;
+}
+
+// ── 灰度自路由 helper（返回响应信封或 null = 转发 tsm-hub）──
+func env_or(name, fallback) {
+  let v = env(name);
+  if (v == null or str(v) == "") { return fallback; }
+  return str(v);
+}
+
+func self_route_selected(mode, key_prefix, ob) {
+  let want_stream = bool(get(ob, "stream", false));
+  let tools = get(ob, "tools", null);
+  let has_tools = (tools != null and len(tools) > 0);
+  // 流式 / 带 tools 的请求不切（流式 failover 未实现；工具执行仍依赖 tsm-hub）
+  if (want_stream or has_tools) { return false; }
+  if (mode == "on") { return true; }
+
+  // 白名单：LUME_SELF_ROUTE_KEYS=前缀1,前缀2
+  let wl = env_or("LUME_SELF_ROUTE_KEYS", "");
+  for (k in split(wl, ",")) {
+    let p = trim(str(k));
+    if (len(p) > 0 and substr(key_prefix, 0, len(p)) == p) { return true; }
+  }
+  // 比例：LUME_SELF_ROUTE_PCT=0-100（对 key 前缀做简单 hash）
+  let pct = int(env_or("LUME_SELF_ROUTE_PCT", "0"));
+  if (pct <= 0) { return false; }
+  let h = 0;
+  let kp = key_prefix;
+  for (i in range(len(kp))) { h = (h * 31 + int(str(get(split(kp, ""), i, "0")))) % 100000; }
+  return (h % 100 < pct);
+}
+
+func openai_envelope(ob, content, finish, usage, method) {
+  return {
+    id: method + "-" + str(now()),
+    object: "chat.completion",
+    model: str(get(ob, "model", "")),
+    choices: [{ index: 0, message: { role: "assistant", content: str(content) },
+                finish_reason: str(finish) }],
+    usage: usage,
+  };
+}
+
+func try_self_route(mode, key_prefix, body, st) {
+  if (body == null) { return null; }
+  let pj = try(() => json(str(body)));
+  if (pj.err != null) { return null; }
+  let ob = pj.ok;
+
+  // ① fastpath 优先（两档都先试）：内置规则 + LLM 数据规则
+  let fp = fastpath.reply(ob);
+  if (fp != null and mode == "fastpath") {
+    let resp = openai_envelope(ob, get(fp, "content", ""), get(fp, "finish_reason", "stop"),
+                               { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+                               str(get(fp, "method", "fastpath")));
+    return { status: 200, type: "application/json", body: stringify(resp) };
+  }
+
+  // ② canary/on：自路由到 provider（非流式 failover）
+  if (mode != "canary" and mode != "on") { return null; }
+  let sel = self_route_selected(mode, key_prefix, ob);
+  if (!sel) { return null; }
+
+  // fastpath 命中也直接用（canary/on 档同样享受 fastpath）
+  if (fp != null) {
+    let resp = openai_envelope(ob, get(fp, "content", ""), get(fp, "finish_reason", "stop"),
+                               { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+                               str(get(fp, "method", "fastpath")));
+    return { status: 200, type: "application/json", body: stringify(resp) };
+  }
+
+  let rr = router.call_failover(ob, str(get(ob, "model", "")));
+  let code = int(get(rr, "status", 0));
+  if (code < 200 or code >= 300) { return null; }   // 失败回落 tsm-hub
+
+  // 自路由成功：补观测/计费（body 为完整 JSON，extract_usage 可直接解析）
+  edge.observe_json(str(get(st, "key_prefix", "")), str(get(ob, "model", "")), str(get(rr, "body", "")));
+  billing.observe_chunk(st, str(get(rr, "body", "")));
+  put(st, "self_provider", str(get(rr, "provider_id", "")));
+  return { status: code, type: "application/json", body: str(get(rr, "body", "")) };
 }
 
 export func base() {
@@ -253,6 +335,19 @@ export func client_stream(method, req) {
                body: stringify({ error: "quota_exhausted", type: "quota_exhausted" }) };
     }
   }
+  // ── 主路径灰度切换（默认 off = 全转发 tsm-hub，零行为变化）──
+  //   LUME_SELF_ROUTE=off|fastpath|canary|on
+  //   fastpath: 仅 fastpath.reply 命中时由 Lume 直接回答（数据规则生效）
+  //   canary:   非流式 + 无 tools + (key 白名单 或 hash%100 < pct) → Lume 自路由
+  //   on:       所有非流式且无 tools 请求 → Lume 自路由
+  // 失败一律回落 tsm-hub（proxy_stream），保证不因切流丢请求。
+  let mode = env("LUME_SELF_ROUTE");
+  if (method == "POST" and mode != null and
+      (str(mode) == "fastpath" or str(mode) == "canary" or str(mode) == "on")) {
+    let self_ans = try_self_route(str(mode), str(get(st, "key_prefix", "")), b, st);
+    if (self_ans != null) { return self_ans; }   // 命中自路由：直接返回，不走 tsm-hub
+  }
+
   // 影子比对（默认关闭）：只在 SHADOW_PROTOCOL/SHADOW_UPSTREAM 都设置时，
   // 同步发一份适配后的影子请求；主响应仍完全由 tsm-hub 决定。
   if (method == "POST" and shadow.enabled()) { shadow.prepare(req, st); }

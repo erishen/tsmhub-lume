@@ -80,7 +80,7 @@ export func quota_ok(key_prefix) {
 }
 
 // 写一条计费流水（单价默认 0 = 免费模型；source 标记来源）
-func account(key_prefix, model, usage) {
+export func account(key_prefix, model, usage) {
   if (usage == null) { return; }
   let pt = int(get(usage, "prompt_tokens", 0));
   let ct = int(get(usage, "completion_tokens", 0));

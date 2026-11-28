@@ -60,8 +60,18 @@
 >   闸门）供 LLM/管理端读写规则。内置规则优先，未命中才查数据规则，再未命中回落
 >   provider。验证：exact/contains/disabled/regex groups/闸门拦截全通过。
 >   **已部署生产容器**（2026-11-28，`e2f69ff`）：规则端点 GET/POST 正常（写经闸门），
->   测试规则已清空。⚠️ 真实 `/v1` 请求仍经 tsm-hub 的 fastpath，暂不读 Lume 数据规则；
->   要生效需完成步骤 1（主路径切 Lume 自路由）——届时 `fastpath.reply` 在路由前拦截。
+>   测试规则已清空。
+>
+> **步骤 1 真正落地（主路径灰度切换，提交见下）**：
+> `LUME_SELF_ROUTE=off|fastpath|canary|on`（默认 off = 全转发 tsm-hub，零变化）。
+> - `fastpath`: 仅 fastpath.reply 命中（内置 + LLM 数据规则）由 Lume 直接回答；
+> - `canary`: 非流式 + 无 tools + (`LUME_SELF_ROUTE_KEYS` 前缀白名单 或
+>   `LUME_SELF_ROUTE_PCT` hash 比例) → Lume 自路由（`router.call_failover` 直连 provider）；
+> - 流式 / 带 tools / 自路由失败一律回落 tsm-hub（保证不丢请求）。
+> 自路由成功时补 `edge.observe_json` + `billing.account` 落账。
+> 验证：off 走 tsm-hub、fastpath 命中数据规则直接回答、canary 白名单命中直连 provider
+> （content=FROM-SELF-ROUTE）、观测与计费各 +1、非白名单回落 tsm-hub。
+> ⚠️ 生产尚未启用灰度（默认 off），待用户决定切流比例。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
 >     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。

@@ -78,6 +78,17 @@ export func observe_chunk(st, chunk) {
   return chunk;  // 透传：观测绝不改变上游响应
 }
 
+// 非流式/自路由路径的观测：直接解析完整 JSON 响应里的 usage 落观测表
+export func observe_json(key_prefix, model, raw) {
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return; }
+  let u = get(j.ok, "usage", null);
+  if (u == null) { return; }
+  record_usage(str(key_prefix), str(model),
+               int(get(u, "prompt_tokens", 0)), int(get(u, "completion_tokens", 0)));
+  audit(str(key_prefix), "edge.observe", str(model) + " self-routed (observation only)");
+}
+
 // 对账查询：按 key 前缀 / 按天聚合观测用量。
 export func usage(days) {
   init_db();
