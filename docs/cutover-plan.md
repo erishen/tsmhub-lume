@@ -59,6 +59,9 @@
 >   无任意代码执行面。`GET/POST /api/edge/fastpath/rules`（写操作经 guard.execute
 >   闸门）供 LLM/管理端读写规则。内置规则优先，未命中才查数据规则，再未命中回落
 >   provider。验证：exact/contains/disabled/regex groups/闸门拦截全通过。
+>   **已部署生产容器**（2026-11-28，`e2f69ff`）：规则端点 GET/POST 正常（写经闸门），
+>   测试规则已清空。⚠️ 真实 `/v1` 请求仍经 tsm-hub 的 fastpath，暂不读 Lume 数据规则；
+>   要生效需完成步骤 1（主路径切 Lume 自路由）——届时 `fastpath.reply` 在路由前拦截。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
 >     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。
