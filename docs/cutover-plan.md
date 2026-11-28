@@ -63,7 +63,17 @@
 >     四路由（验签=`verify_get/verify_post`，fail-closed）+ compose 注入 `PEER_*`。
 >     验证：无凭据/坏签名 401、有效 derived 签名 200。当前无消费者指向 tsmhub-lume，
 >     配置后才成为可签名调用的能力节点。
->   - 沙箱 `execute_code` 仍待外部化为 MCP 服务（最后 Go 依赖）。
+>   - **步骤 6（已实现并部署，提交 `b17fe7d`）**：`deploy/mcp-sandbox/` —— 独立
+>     Go 静态二进制 MCP 服务（MCP over HTTP），复用 tsm-hub `sandbox.go` 全部安全
+>    参数（cap-drop/network none/read-only/tmpfs/资源限制/超时清理/双流截断），
+>    代码经 stdin 注入（daemon 在服务容器外解析 bind mount 会失效）。独立容器
+>    `mcp-sandbox` 是唯一挂 docker.sock 的容器（不发布宿主端口）；tsmh ub-lume
+>    顶层声明 `execute_code` DSL tool（`http_post` 直调，零 C 改动，避开 stdio
+>    并发串扰与 8s 代理上限），`SANDBOX_MCP_URL` 为空时 fail-closed。
+>    验证：容器内 `tools/call print(42)` → `[stdout]42[exit=0]`、超时标记+清理、
+>    错误语义与 tsm-hub 一致；两容器互通、agent 端到端 200。
+>    至此 tsm-hub 不再是"能力执行"的承重墙——但 goja 动态 codegen 仍保留在 tsm-hub
+>    （决定不内建 JS VM），且主路径仍未切到 Lume 自路由。
 >
 > **生产部署（2026-11-28）**：用 `Dockerfile.cutover`（以旧镜像为 base，COPY 最新
 > `.lume` 源码，保留已编译 lume 0.15.0）重建并 `--force-recreate tsmhub-lume`，

@@ -26,3 +26,4 @@ logs/
 .env.local
 
 .DS_Store
+deploy/mcp-sandbox/mcp-sandbox-linux-arm64
