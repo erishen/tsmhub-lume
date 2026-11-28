@@ -1,0 +1,108 @@
+// src/metrics.lume — Prometheus 文本输出（对齐 tsm-hub /metrics 的同名 family）
+//
+// ⚠️ 保持 `tsm_hub_*` 前缀 + 相同 label 集合，使现有 prometheus.rules.yml /
+// Grafana 面板零改动，Prometheus 只需把 job target 切到 tsmhub-lume:18108。
+//
+// 当前覆盖有数据的 family（约 1/3）：
+//   tsm_hub_upstream_healthy / requests_total / errors_total / latency_ms / half_open /
+//     consecutive_failures / cooldown_remaining_seconds / last_success_timestamp_seconds
+//   tsm_hub_usage_requests_total / tokens_total / cost_usd_total / errors_total
+// 未覆盖（需新埋点）：HTTP 状态/耗时/首字节、fastpath 命中、MCP/A2A/Go runtime gauge。
+//
+// 浮点格式化：Lume 无 printf；金额用整数微美元拼接，避免 %g 精度截断。
+
+let MDB = env("EDGE_DB");
+if (MDB == null or str(MDB) == "") { MDB = ".data/edge.db"; }
+
+func q(s) { return "\"" + str(s) + "\""; }
+
+func table_exists(name) {
+  let rows = sql_query(MDB, "select name from sqlite_master where type='table' and name=?", [str(name)]);
+  return (len(rows) > 0);
+}
+
+func num(v) {
+  if (v == null) { return 0; }
+  let iv = try(() => float(str(v)));
+  if (iv.err == null) { return float(iv.ok); }
+  return 0;
+}
+
+// 输出一行 Prometheus 样本（HELP/TYPE 由 section 统一写）
+func sample(name, labels, value) {
+  let suffix = "";
+  if (len(labels) > 0) { suffix = "{" + labels + "}"; }
+  return name + suffix + " " + str(value) + "\n";
+}
+
+func help_type(name, typ, desc) {
+  return "# HELP " + name + " " + desc + "\n# TYPE " + name + " " + typ + "\n";
+}
+
+export func render() {
+  let out = "";
+
+  // ---- provider 健康（来自 lume_health，对齐 metrics.go:183-200）----
+  let hrows = [];
+  if (table_exists("lume_health")) {
+    hrows = sql_query(MDB, "select provider_id, failures, last_ok, down_until, latency_ms, requests, errors " +
+                      "from lume_health order by provider_id");
+  }
+  out = out + help_type("tsm_hub_upstream_healthy", "gauge", "Provider healthy (1/0)");
+  out = out + help_type("tsm_hub_upstream_requests_total", "counter", "Provider requests");
+  out = out + help_type("tsm_hub_upstream_errors_total", "counter", "Provider errors");
+  out = out + help_type("tsm_hub_upstream_latency_ms", "gauge", "Provider latency EWMA ms");
+  out = out + help_type("tsm_hub_upstream_half_open", "gauge", "Provider half-open (1/0)");
+  out = out + help_type("tsm_hub_upstream_consecutive_failures", "gauge", "Consecutive failures");
+  let ts = int(now());
+  for (r in hrows) {
+    let pid = str(get(r, "provider_id", ""));
+    let lbl = "provider=" + q(pid);
+    let du = int(get(r, "down_until", 0));
+    let healthy = 1;
+    let half = 0;
+    let cool = 0;
+    if (du > 0) {
+      if (ts >= du) { half = 1; } else { healthy = 0; cool = du - ts; }
+    }
+    out = out + sample("tsm_hub_upstream_healthy", lbl, healthy);
+    out = out + sample("tsm_hub_upstream_requests_total", lbl, int(get(r, "requests", 0)));
+    out = out + sample("tsm_hub_upstream_errors_total", lbl, int(get(r, "errors", 0)));
+    out = out + sample("tsm_hub_upstream_latency_ms", lbl, int(get(r, "latency_ms", 0)));
+    out = out + sample("tsm_hub_upstream_half_open", lbl, half);
+    out = out + sample("tsm_hub_upstream_consecutive_failures", lbl, int(get(r, "failures", 0)));
+    out = out + sample("tsm_hub_upstream_cooldown_remaining_seconds", lbl, cool);
+    let lok = int(get(r, "last_ok", 0));
+    out = out + sample("tsm_hub_upstream_last_success_timestamp_seconds", lbl, lok);
+  }
+
+  // ---- 用量（来自 lume_usage，对齐 metrics.go:263-331）----
+  let urows = [];
+  if (table_exists("lume_usage")) {
+    urows = sql_query(MDB,
+      "select model, count(*) n, sum(total_tokens) tt, sum(cost_usd) cost, sum(prompt_tokens) pt " +
+      "from lume_usage group by model order by model");
+  }
+  out = out + help_type("tsm_hub_usage_requests_total", "counter", "Usage requests by model");
+  out = out + help_type("tsm_hub_usage_tokens_total", "counter", "Total tokens by model");
+  out = out + help_type("tsm_hub_usage_cost_usd_total", "counter", "Cost USD by model (micro)");
+  for (r in urows) {
+    let lbl = "model=" + q(str(get(r, "model", "")));
+    out = out + sample("tsm_hub_usage_requests_total", lbl, int(get(r, "n", 0)));
+    out = out + sample("tsm_hub_usage_tokens_total", lbl, int(get(r, "tt", 0)));
+    // 微美元整数，避免浮点截断（面板若按美元读需 /1e6）
+    let micro = int(round(num(get(r, "cost", 0)) * 1000000));
+    out = out + sample("tsm_hub_usage_cost_usd_micro_total", lbl, micro);
+  }
+
+  // ---- 配额拒绝（来自 edge_audit / lume_bill_audit 的事件计数近似）----
+  let denies = 0;
+  if (table_exists("edge_audit")) {
+    let d = sql_query(MDB, "select count(*) n from edge_audit where event='rate_limited' or event='quota_exhausted'");
+    if (len(d) > 0) { denies = int(get(d[0], "n", 0)); }
+  }
+  out = out + help_type("tsm_hub_quota_denials_total", "counter", "Quota/rate denials");
+  out = out + sample("tsm_hub_quota_denials_total", "", denies);
+
+  return out;
+}

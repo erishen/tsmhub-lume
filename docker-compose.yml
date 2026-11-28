@@ -29,6 +29,13 @@ services:
       # Lume → tsm-hub 内部入口凭据：与 tsm-hub config.json 的
       # lume_internal_secret 一致（只从 gitignored .env 注入，不入镜像/仓库）。
       TSM_LUME_AUTH: ${TSM_LUME_AUTH:-}
+      # A2A peer 面（可选）：未设 PEER_ROOT/PEER_SHARED 时 /peer/* 天然 fail-closed(401)。
+      # 与 tsm-hub 共用 PEER_ROOT 时，tsmh ub-lume 即成为可签名调用的能力节点。
+      PEER_NAME: ${PEER_NAME:-tsmhub-lume}
+      PEER_ROOT: ${PEER_ROOT:-}
+      PEER_SHARED: ${PEER_SHARED:-}
+      PEER_SKEW_SECS: ${PEER_SKEW_SECS:-120}
+      PEERS: ${PEERS:-}
       # 对外暴露前：make auth 生成宿主 .data/htpasswd，并在 .env 设为
       # HTPASSWD_FILE=/app/.data/htpasswd（容器内路径）。留空 = 无认证。
       HTPASSWD_FILE: ${HTPASSWD_FILE:-}

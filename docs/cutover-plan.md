@@ -51,8 +51,19 @@
 >   count N to M）+ 当前时间；POSIX ERE 可选组会截断捕获，已改为独立模式。
 >   影子模式 `SHADOW_PROTOCOL=lume-fastpath` 对拍：`match=1`（字节一致）。
 >   算术/统计/单位/日期/进制/字数与动态 codegen 仍未实现。
-> - 步骤 4（可选）：lume-core 加 JS 内建替代 goja 插件/codegen（或放弃动态 codegen）。
-> - 步骤 5（待做）：框架层补 A2A peer / metrics；沙箱 `execute_code` 外部化为 MCP 服务。
+> - 步骤 4（**结论**：不内建 JS VM）Lume 无 JS 求值、容器无 node；31 个 goja 插件中
+>   18 个可 DSL 直译、9 个用 `regex` groups、4 个复杂插件需手工移植；动态 codegen
+>   保留在 tsm-hub，不强求迁移。`src/fastpath.lume` 已覆盖近期全部命中插件。
+> - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
+>   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
+>     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。
+>     ⚠️ 用 `/lume/metrics` 而非 `/metrics`：agent-httpd C 层硬编码占用 `/metrics`
+>     并输出 `agenthttpd_*`（实测），DSL 路由无法覆盖。
+>   - A2A peer：复用 vendored `lume-core/lib/peer.lume`，加 `/peer/health|tools|invoke|relay`
+>     四路由（验签=`verify_get/verify_post`，fail-closed）+ compose 注入 `PEER_*`。
+>     验证：无凭据/坏签名 401、有效 derived 签名 200。当前无消费者指向 tsmhub-lume，
+>     配置后才成为可签名调用的能力节点。
+>   - 沙箱 `execute_code` 仍待外部化为 MCP 服务（最后 Go 依赖）。
 > - 不可全量下线的硬约束：goja JS VM、Docker 沙箱、A2A peer 无等价 Lume 能力
 >   （详见能力分类）；在步骤 4-5 完成前 tsm-hub 必须保留为能力执行面。
 

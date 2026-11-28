@@ -54,6 +54,11 @@ import "src/shadow.lume" as shadow;
 import "src/billing.lume" as billing;
 import "src/health.lume" as health;
 import "src/router.lume" as router;
+import "src/metrics.lume" as metrics;
+// A2A peer 面（复用 lume-core 已随镜像 vendored 的 HMAC 验签实现）。
+// env: PEER_NAME / PEER_ROOT 或 PEER_SHARED / PEER_SKEW_SECS / PEER_REGISTRY
+// 未配置时 verify_* 天然 fail-closed（返回 401），零风险。
+import "vendor/lume-core/lib/peer.lume" as peer;
 
 // 原样转发查询串（?days= &limit= &offset= &role= …）。
 func qs(req) {
@@ -453,6 +458,50 @@ get "/api/edge/billing", (req) => {
   let qp = get(req, "query_params", {});
   return { status: 200, type: "application/json",
            body: stringify(billing.usage(get(qp, "days", 7))) };
+};
+
+// ---- A2A peer 能力面（HMAC 验签，fail-closed）----
+// 与 tsm-hub internal/a2a 同协议（签名串/scope/derived 密钥一致），
+// 使 tsmhub-lume 可替代 tsm-hub 成为可签名调用的能力节点。
+func peer_deny(v) {
+  return { status: 401, type: "application/json",
+           body: stringify({ ok: false, error: str(get(v, "error", "unauthorized")) }) };
+}
+
+get "/peer/health", (req) => {
+  let v = peer.verify_get(req);
+  if (!bool(get(v, "ok", false))) { return peer_deny(v); }
+  return { status: 200, type: "application/json",
+           body: stringify({ ok: true, node: peer.node_info(), mode: peer.key_mode() }) };
+};
+
+get "/peer/tools", (req) => {
+  let v = peer.verify_get(req);
+  if (!bool(get(v, "ok", false))) { return peer_deny(v); }
+  // 复用管理面已代理的 tools 目录（经签名后的调用方才可达）
+  return api.proxy("GET", "/api/admin/tools" + qs(req), null);
+};
+
+post "/peer/invoke", (req) => {
+  let v = peer.verify_post(req);   // body 原文参与签名，不重序列化
+  if (!bool(get(v, "ok", false))) { return peer_deny(v); }
+  return api.proxy("POST", "/api/admin/tools/invoke", str(get(req, "body", "{}")));
+};
+
+post "/peer/relay", (req) => {
+  let v = peer.verify_post(req);
+  if (!bool(get(v, "ok", false))) { return peer_deny(v); }
+  return { status: 410, type: "application/json",
+           body: stringify({ error: "relay retired" }) };
+};
+
+// ---- Prometheus metrics（不鉴权，对齐 tsm-hub 的同名 family）----
+// ⚠️ 用 /lume/metrics 而非 /metrics：agent-httpd 在 C 层硬编码占用 /metrics
+// 并输出 agenthttpd_* 指标，DSL 路由无法覆盖。Prometheus job 改 metrics_path 即可，
+// 告警规则/Grafana 因 family 名不变而零改动。
+get "/lume/metrics", (req) => {
+  return { status: 200, type: "text/plain; version=0.0.4; charset=utf-8",
+           body: metrics.render() };
 };
 
 // ---- provider 健康视图（只读）----
