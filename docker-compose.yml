@@ -26,6 +26,9 @@ services:
       # 文件不存在时 admin_secret() 返回空串（上游未开鉴权的情况）。
       TSM_ADMIN_FILE: /app/.data/admin.token
       TSM_CLIENT_KEY: ${TSM_CLIENT_KEY:-}
+      # Lume → tsm-hub 内部入口凭据：与 tsm-hub config.json 的
+      # lume_internal_secret 一致（只从 gitignored .env 注入，不入镜像/仓库）。
+      TSM_LUME_AUTH: ${TSM_LUME_AUTH:-}
       # 对外暴露前：make auth 生成宿主 .data/htpasswd，并在 .env 设为
       # HTPASSWD_FILE=/app/.data/htpasswd（容器内路径）。留空 = 无认证。
       HTPASSWD_FILE: ${HTPASSWD_FILE:-}
