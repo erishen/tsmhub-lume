@@ -28,6 +28,18 @@
 > - 容器内端到端验证：带 usage 的 mock 请求 → `edge_usage_obs`/`lume_usage`/`lume_bill_audit`
 >   各落 1 条（1200/340/1540）。生产 fastpath 免费模型响应无 usage 帧，故账本为空属正常。
 > - 宿主已验证 `429`(RPM) / `402`(日额度) 拒绝路径。
+>
+> **全迁移路线（用户确认逐步补齐能力）**：
+> - 步骤 1（**已完成**，提交 `4d9d5d4`）：agent 的 `LLM_API_URL`/`ROUTER_API_URL`
+>   从 `tsm-hub:9070` 改为 Lume 自身 `127.0.0.1:18108/v1` —— agent LLM 调用经
+>   Lume 鉴权/计费/观测链路。端到端验证：`/react/api/chat` 调用后
+>   `edge_usage_obs`/`lume_usage`/`edge_audit` 各 +1。
+> - 步骤 2（待做）：产品化路由内核（17 路由/131 target + failover），纯 chat 切 Lume 自路由。
+> - 步骤 3（待做）：lume-core 加 regex 内建 → fastpath 7 类规则 DSL 化。
+> - 步骤 4（可选）：lume-core 加 JS 内建替代 goja 插件/codegen（或放弃动态 codegen）。
+> - 步骤 5（待做）：框架层补 A2A peer / metrics；沙箱 `execute_code` 外部化为 MCP 服务。
+> - 不可全量下线的硬约束：goja JS VM、Docker 沙箱、A2A peer 无等价 Lume 能力
+>   （详见能力分类）；在步骤 4-5 完成前 tsm-hub 必须保留为能力执行面。
 
 ## 1. 目标与边界
 
