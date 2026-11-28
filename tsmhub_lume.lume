@@ -527,6 +527,32 @@ get "/api/edge/shadow", (req) => {
            body: stringify(shadow.results(get(qp, "days", 7))) };
 };
 
+// ---- 沙箱 execute_code（外部 MCP 服务，零 C 改动）----
+// 独立 mcp-sandbox 容器持有 docker.sock；本容器不提权。
+// 本地 DSL tool 与 router 代理同名时本地优先，覆盖旧的 tsm-hub 代理工具。
+// ⚠️ tool 必须顶层声明（块内声明不会被注册到 C 工具表）；未配置 URL 时
+// handler 返回 error（fail-closed），灰度时清空 SANDBOX_MCP_URL 即回落代理。
+tool "execute_code", "在 Docker 沙箱中执行代码（python/javascript/shell/java/go/rust/c/cpp）。沙箱禁网络、只读根文件系统、限制内存/CPU/超时，执行完容器自动销毁。",
+  { language: string, code: string, timeout: int }, func(arg) {
+  let sandbox_mcp = env("SANDBOX_MCP_URL");
+  if (sandbox_mcp == null or str(sandbox_mcp) == "") { return "error: sandbox not configured"; }
+  let rq = {
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "execute_code", arguments: arg },
+  };
+  let r = http_post(str(sandbox_mcp) + "/mcp", {
+    headers: { "Content-Type": "application/json", "Accept": "application/json" },
+    body: stringify(rq), timeout: 120, allow_private: true,
+  });
+  let code = int(get(r, "status", 0));
+  if (code == 0) { return "error: sandbox unreachable"; }
+  let j = try(() => json(str(get(r, "body", ""))));
+  if (j.err != null) { return "error: sandbox bad response"; }
+  let content = get(get(j.ok, "result", {}), "content", []);
+  if (len(content) > 0) { return str(get(content[0], "text", "")); }
+  return "error: sandbox no content";
+};
+
 // ---- 客户端 LLM API（token 转发服务）----
 // 整个 /v1/* 空间原样透传到上游：客户端用自己的 sk-tr- Key 直连 Lume
 // （X-Api-Key 头 / ?api_key= 或 Bearer），上游负责 Key 鉴权 + 智能路由 + 转发。

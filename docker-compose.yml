@@ -9,6 +9,25 @@
 #   make docker-down       # 停掉
 
 services:
+  # 沙箱 execute_code 执行面：唯一持有 docker.sock 的容器（等同宿主 root）。
+  # 不发布宿主端口，只在 tsm-hub_default 网络内可达；tsmhub-lume 不挂 socket。
+  # 未启用时可注释本服务并清空 SANDBOX_MCP_URL，回落 tsm-hub 代理（灰度/回滚）。
+  mcp-sandbox:
+    build: ./deploy/mcp-sandbox
+    image: mcp-sandbox:local
+    container_name: mcp-sandbox
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      SANDBOX_ADDR: ":8000"
+      SANDBOX_TIMEOUT_SECONDS: "30"
+      SANDBOX_MEMORY_MB: "512"
+      SANDBOX_CPUS: "1"
+      SANDBOX_MAX_OUTPUT_KB: "100"
+    networks:
+      - tsm-hub_default
+
   tsmhub-lume:
     build:
       context: .
@@ -29,6 +48,8 @@ services:
       # Lume → tsm-hub 内部入口凭据：与 tsm-hub config.json 的
       # lume_internal_secret 一致（只从 gitignored .env 注入，不入镜像/仓库）。
       TSM_LUME_AUTH: ${TSM_LUME_AUTH:-}
+      # 沙箱外部 MCP 服务；留空 = 不注册本地 execute_code（回落 tsm-hub 代理）
+      SANDBOX_MCP_URL: ${SANDBOX_MCP_URL:-http://mcp-sandbox:8000}
       # A2A peer 面（可选）：未设 PEER_ROOT/PEER_SHARED 时 /peer/* 天然 fail-closed(401)。
       # 与 tsm-hub 共用 PEER_ROOT 时，tsmh ub-lume 即成为可签名调用的能力节点。
       PEER_NAME: ${PEER_NAME:-tsmhub-lume}
