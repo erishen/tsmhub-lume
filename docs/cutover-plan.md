@@ -1,7 +1,12 @@
 # 阶段 3 切换方案：Lume 成为计费权威，tsm-hub 退居执行面
 
-> 状态：**方案设计，待决策**。本文件不修改任何 tsm-hub 代码，也不重启容器。
-> 前置的 `-no-web` 7 文件改动与本文设计的新增改动，全部等用户批准后才应用。
+> 状态：**方案 A 已实现并通过本地端到端验证（2026-11-28）**。
+> 用户决策：允许重启测试；当前全部为免费模型（`cost=0`），双重扣费风险不存在。
+> 因此选 **A（内部 header）** 而非 B（peer HMAC）——改动最小、回归风险最低；
+> 网络隔离（`-no-web`）已具备。生产容器重启仍单独确认。
+>
+> 已实现：`Settings.BillingAuthority` + `LumeInternalSecret`（config.json 热重载），
+> `authenticate()` 内部头分支，`X-Lume-Internal` 注入，admin settings 灰度开关（secret 不回显）。
 
 ## 1. 目标与边界
 

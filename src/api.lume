@@ -17,6 +17,17 @@
 import "edge.lume" as edge;
 import "shadow.lume" as shadow;
 
+// tsm-hub 内部入口凭据：上游开启 BillingAuthority=lume 后，Lume 转发 /v1/*
+// 注入此头，tsm-hub 用常量时间比较识别为「已由 Lume 鉴权」，跳过 per-key 校验。
+// env 名不含 Lume 屏蔽词（TOKEN/SECRET/API_KEY/PASSWORD/CREDENTIAL）。
+func add_internal_auth(hdrs) {
+  let secret = env("TSM_LUME_AUTH");
+  if (secret != null and len(str(secret)) > 0) {
+    put(hdrs, "X-Lume-Internal", str(secret));
+  }
+  return hdrs;
+}
+
 export func base() {
   let b = env("TSM_BASE");
   if (b == null) { return "http://127.0.0.1:9070"; }
@@ -77,6 +88,7 @@ func upstream(method, path, body, use_client) {
     if (len(t) > 0) { put(hdrs, "X-Admin-Token", t); }
   }
   if (body != null) { put(hdrs, "Content-Type", "application/json"); }
+  add_internal_auth(hdrs);
   let opts = { headers: hdrs, timeout: 30, max_bytes: 8388608, allow_private: true };
   if (body != null) { put(opts, "body", str(body)); }
   if (method == "POST") { return http_post(url, opts); }
@@ -170,6 +182,7 @@ func upstream_v1(method, path, body, auth) {
   let hdrs = { "Accept": "application/json" };
   if (len(auth) > 0) { put(hdrs, "Authorization", auth); }
   if (body != null) { put(hdrs, "Content-Type", "application/json"); }
+  add_internal_auth(hdrs);
   let opts = { headers: hdrs, timeout: 300, max_bytes: 33554432, allow_private: true };
   if (body != null) { put(opts, "body", str(body)); }
   if (method == "POST") { return http_post(url, opts); }
@@ -237,7 +250,7 @@ export func client_stream(method, req) {
       return chunk;  // 主响应一个字节都不改
     },
   };
-  put(m, "headers", { "Accept": "application/json", "Authorization": "Bearer " + auth });
+  put(m, "headers", add_internal_auth({ "Accept": "application/json", "Authorization": "Bearer " + auth }));
   if (b != null) { put(m, "body", str(b)); }
   return { proxy_stream: m };
 }
