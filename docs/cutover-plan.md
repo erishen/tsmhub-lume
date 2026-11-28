@@ -71,7 +71,10 @@
 > 自路由成功时补 `edge.observe_json` + `billing.account` 落账。
 > 验证：off 走 tsm-hub、fastpath 命中数据规则直接回答、canary 白名单命中直连 provider
 > （content=FROM-SELF-ROUTE）、观测与计费各 +1、非白名单回落 tsm-hub。
-> ⚠️ 生产尚未启用灰度（默认 off），待用户决定切流比例。
+> **生产已启用第 1 档**（`LUME_SELF_ROUTE=fastpath`，提交 `0fbec60`）：
+> 验证 `hi` → `id=greeting-…`（Lume 生成，tsm-hub 无请求）、非命中 → `chatcmpl-…`（tsm-hub
+> 处理）、LLM 数据规则写入后真实请求 → `data-rule-…`（Lume 生成），测试规则已清空。
+> 下一档：`canary`（白名单/比例）→ `on`。流式/带 tools 仍全部转发 tsm-hub。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
 >     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。
