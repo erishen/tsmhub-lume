@@ -341,3 +341,14 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 >   `tsm-hub chat delta=0` —— **所有聊天请求（流式/非流式/带tools）已完全不碰 tsm-hub**。
 > 回滚：`LUME_TOOLS_ROUTE=off` + 恢复 /v1/tools 代理路由。
 > **tsm-hub 当前仅剩管理面（BFF 代理）依赖**——停它只影响控制台，不影响 LLM 服务。
+
+> **管理面本地化进度（2026-11-29）**：
+> - 16 个只读端点全本地化（`LUME_ADMIN_LOCAL=on`，30s 零 tsm-hub 请求）
+> - 9 个写路由本地化（route/key/provider/settings/memory 全部审计中 8 类写操作）
+> - rw 挂载 tsm-hub data（Lume 唯一写者，无双写冲突）
+> - 验证：route/provider 增改删落盘 + 审计写入 + config 完整性（env: 引用/secret 保留）
+> **停 tsm-hub 的剩余阻碍**：7 个低频操作端点仍代理
+> （fastpath/generate、tools/invoke、a2a/invoke、external-mcps/suggest、usage/clear、
+> models/refresh、providers/probe）——前端定义了这些调用，用户点击时才触发。
+> 这些要么本地化（工作量大：涉及 LLM 生成/MCP 执行/外部探测），要么接受功能缺失。
+> 其余全部能力（聊天/agent/工具/管理 CRUD）已不依赖 tsm-hub。
