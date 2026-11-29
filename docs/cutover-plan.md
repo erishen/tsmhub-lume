@@ -325,3 +325,9 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > **向全量替换推进**：当前非流式全切 + 流式白名单切 + 带 tools/管理面仍依赖 tsm-hub。
 > 下一步：扩大 `LUME_STREAM_KEYS`（或清空=全部）→ 带 tools 只用本地 DSL tool
 > → 管理面本地化 → 停 tsm-hub。
+
+> **流式已全量切**（2026-11-29，清空 `LUME_STREAM_KEYS` = 全部流式走 Lume）：
+> 任意 key 流式请求 → 452 帧+[DONE]+真实模型名 `Qwen/Qwen3-8B`、`tsm-hub delta=0`；
+> 30s 观察期内 tsm-hub **零 chat 请求**。当前仅 agent 带 tools 请求（`/react/api/chat`）
+> 仍命中 tsm-hub（delta=2）——这是 tsm-hub 唯一剩余的聊天链路。
+> 回滚：设 `LUME_STREAM_KEYS=<白名单>` 或 `LUME_STREAM_ROUTE=off`。
