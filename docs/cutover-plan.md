@@ -303,3 +303,15 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > （UTC+8）、`query_exchange_rate`（open.er-api.com，外网不可达时优雅返回 error）、
 > 5 个只读 `tsm_*`、`execute_code`（mcp-sandbox）。`system_info`（Go 运行时信息无等价）
 > 与 `__nope__`（占位）不迁。`ROUTER_API_URL` 仍指自身，空目录方案待定。
+
+> **管理面 52 API 产品化分析（2026-11-29，结论：写 API 不做）**：
+> 52 处代理 = 26 GET + 26 写，覆盖 admin mux 全部端点（仅 login 未消费）。
+> **写 API 产品化会引入双写冲突 + 静默语义退化**：tsm-hub `store.Update` 基于内存
+> cfg 做「读-改-写」、flock 只在 saveLocked 最后一步，`watchConfig` 300ms 重载，
+> Lume 直接写文件必丢更新；且 `ResetMCP`/`audit.SetRetentionDays`/skills_dir 等
+> 运行时副作用会被绕过。跨容器 uid 不同（100 vs 10001）+ config.json 0600。
+> 已本地化 `/api/health`（提交 `3c2743d`），去掉 30s 轮询对 admin/health 的依赖；
+> `/api/overview` 仍调 admin/health（前端依赖 providers_health 展示，保留）。
+> R1 只读 8 端点（routes/settings/audit-logs/usage/skills/memory/upstream-platforms）
+> 可零冲突本地化但需挂载 tsm-hub data + 权限调整；写 API 终局方案是 tsm-hub 暴露
+> 受 X-Lume-Internal 保护的内部 patch API（单写者），需改 tsm-hub 并重启（待批准）。
