@@ -107,7 +107,7 @@ services:
       # admin.token 仍是 0600，仅容器用户可读。
       - ./.data:/app/.data
       # 管理面本地化：只读挂载 tsm-hub 的数据目录（停 tsm-hub 后仍可读）
-      - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:ro
+      - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:rw
     networks:
       - tsm-hub_default
     restart: unless-stopped

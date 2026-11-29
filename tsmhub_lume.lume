@@ -225,6 +225,7 @@ get "/api/routes", (req) => {
 post "/api/routes", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("routes")) { return admin.set_route(body_of(req)); }
   return api.proxy("POST", "/api/admin/routes" + qs(req), body_of(req));
 };
 
@@ -232,18 +233,20 @@ delete "/api/routes/:model", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let model = seg(str(get(req.params, "model", "")));
+  if (admin.is_local("routes")) { return admin.del_route(model); }
   return api.proxy("DELETE", "/api/admin/routes/" + model + qs(req), null);
 };
 
 // ---- Keys ----
 get "/api/keys", (req) => {
-  if (admin.is_local("keys")) { return { status: 200, type: "application/json", body: admin.keys() }; }
+  if (admin.is_local("keys")) { return { status: 200, type: "application/json", body: admin.keys_list() }; }
   return api.proxy("GET", "/api/admin/keys" + qs(req), null);
 };
 
 post "/api/keys", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("keys")) { return admin.create_key(body_of(req)); }
   return api.proxy("POST", "/api/admin/keys" + qs(req), body_of(req));
 };
 

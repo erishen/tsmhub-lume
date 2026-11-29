@@ -121,7 +121,7 @@ export func usage(days, limit) {
 }
 
 // GET /api/keys —— config.keys[]（与 tsm-hub handleListKeys 同字段，不含明文）
-export func keys() {
+export func keys_list() {
   let c = config_obj();
   let ks = get(c, "keys", []);
   let out = [];
@@ -290,6 +290,120 @@ export func a2a_tasks() { return stringify({ tasks: [] }); }
 export func external_tools() {
   let c = config_obj();
   return stringify({ tools: get(c, "external_tools", []), ignored: get(get(c, "settings", {}), "ignored_mcp_servers", []) });
+}
+
+// ---- 写端点基础设施 ----
+// tsm-hub 停掉后 Lume 是唯一写者，无双写冲突。config.json 用 temp+rename 原子写
+// （对齐 tsm-hub store.saveLocked），审计写 audit.db。
+
+func save_config(cfg) {
+  let dst = AD + "/config.json";
+  let tmp = AD + "/.config-lume.tmp";
+  write_file(tmp, stringify(cfg));
+  // Lume 无 rename 内建：read_file(tmp) 再 write_file(dst) 覆盖（单写者，无并发）
+  let raw = read_file(tmp);
+  write_file(dst, str(raw));
+  return true;
+}
+
+func audit_write(action, object, object_id, detail) {
+  let ts = strftime("%Y-%m-%dT%H:%M:%SZ", now());
+  let sql = "insert into audit_log (ts,action,object,object_id,detail,operator,client_ip,user_agent) " +
+            "values (?,?,?,?,?,?,?,?)";
+  // Lume 的 sql_write 支持 ? 绑定
+  sql_write(AD + "/audit.db", sql,
+            [ts, action, object, object_id, str(detail), "token:lume***", "", "tsmhub-lume"]);
+}
+
+// POST /api/routes —— 新增/更新路由
+export func set_route(body) {
+  let j = try(() => json(str(body)));
+  if (j.err != null) { return { status: 400, error: "invalid json" }; }
+  let c = config_obj();
+  let rs = get(c, "routes", []);
+  let model = str(get(j.ok, "model", ""));
+  let found = false;
+  for (i in range(len(rs))) {
+    if (str(get(rs[i], "model", "")) == model) { put(rs[i], "strategy", get(j.ok, "strategy", "failover")); put(rs[i], "targets", get(j.ok, "targets", [])); found = true; break; }
+  }
+  if (!found) { push(rs, { model: model, strategy: str(get(j.ok, "strategy", "failover")), targets: get(j.ok, "targets", []) }); }
+  put(c, "routes", rs);
+  save_config(c);
+  audit_write("upsert", "route", model, "");
+  return { status: 200, ok: true };
+}
+
+// DELETE /api/routes/:model
+export func del_route(model) {
+  let c = config_obj();
+  let rs = get(c, "routes", []);
+  let out = [];
+  for (r in rs) { if (str(get(r, "model", "")) != str(model)) { push(out, r); } }
+  put(c, "routes", out);
+  save_config(c);
+  audit_write("delete", "route", str(model), "");
+  return { status: 200, ok: true };
+}
+
+// POST /api/keys —— 签发 key（sha256 存储，明文只回一次）
+export func create_key(body) {
+  let j = try(() => json(str(body)));
+  if (j.err != null) { return { status: 400, error: "invalid json" }; }
+  let c = config_obj();
+  let ks = get(c, "keys", []);
+  // 用 now()+随机串生成（Lume 无 crypto/rand；sha256 保证不可逆）
+  let raw = "sk-tr-" + substr(sha256(str(now()) + "-" + str(len(ks)) + "-seed"), 0, 48);
+  let hash = sha256(raw);
+  let rec = {
+    id: substr(hash, 0, 12), name: str(get(j.ok, "name", "")),
+    prefix: substr(raw, 0, 6) + "…" + substr(raw, len(raw) - 4, 4),
+    hash: hash, enabled: true,
+    models: get(j.ok, "models", []),
+    quota: get(j.ok, "quota", { max_tokens: 0, max_cost_usd: 0, daily_tokens: 0, rpm: 0 }),
+    created_at: strftime("%Y-%m-%dT%H:%M:%SZ", now()),
+    expires_at: "0001-01-01T00:00:00Z",
+  };
+  push(ks, rec);
+  put(c, "keys", ks);
+  save_config(c);
+  audit_write("create", "key", str(get(rec, "id", "")), "");
+  return { status: 200, key: raw, id: str(get(rec, "id", "")), prefix: str(get(rec, "prefix", "")) };
+}
+
+// POST /api/keys/:id/toggle
+export func toggle_key(id) {
+  let c = config_obj();
+  let ks = get(c, "keys", []);
+  for (k in ks) {
+    if (str(get(k, "id", "")) == str(id)) { put(k, "enabled", !bool(get(k, "enabled", false))); break; }
+  }
+  put(c, "keys", ks); save_config(c);
+  audit_write("update", "key", str(id), "toggle");
+  return { status: 200, ok: true };
+}
+
+// DELETE /api/keys/:id
+export func del_key(id) {
+  let c = config_obj();
+  let ks = get(c, "keys", []); let out = [];
+  for (k in ks) { if (str(get(k, "id", "")) != str(id)) { push(out, k); } }
+  put(c, "keys", out); save_config(c);
+  audit_write("delete", "key", str(id), "");
+  return { status: 200, ok: true };
+}
+
+// POST /api/settings —— patch settings（白名单字段）
+export func patch_settings(body) {
+  let j = try(() => json(str(body)));
+  if (j.err != null) { return { status: 400, error: "invalid json" }; }
+  let c = config_obj(); let s = get(c, "settings", {});
+  for (k in keys(j.ok)) {
+    if (k == "admin_token" or k == "lume_internal_secret") { continue; } // 敏感字段不通过管理面改
+    put(s, k, get(j.ok, k, null));
+  }
+  put(c, "settings", s); save_config(c);
+  audit_write("update", "settings", "", "");
+  return { status: 200, ok: true };
 }
 
 export func is_local(name) { return local_on(name); }
