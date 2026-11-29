@@ -117,10 +117,11 @@ export func pick(model) {
 }
 
 // OpenAI body → 目标候选的请求（model 替换为候选真实模型，注入 provider key）
-export func to_request(ob, target) {
+// keep_stream=true 时保留 stream 字段（流式自路由用）
+func to_request_ex(ob, target, keep_stream) {
   let body = {};
   for (k in keys(ob)) {
-    if (k == "model" or k == "stream") { continue; }
+    if (k == "model" or (k == "stream" and !keep_stream)) { continue; }
     put(body, k, get(ob, k, null));
   }
   put(body, "model", str(get(target, "model", "")));
@@ -139,6 +140,9 @@ export func to_request(ob, target) {
   }
   return { url: base + "/chat/completions", headers: hdrs, body: stringify(body) };
 }
+
+export func to_request(ob, target) { return to_request_ex(ob, target, false); }
+export func to_request_stream(ob, target) { return to_request_ex(ob, target, true); }
 
 // route target → 可直接调用的目标（含 provider base/key）
 func resolve(t) {

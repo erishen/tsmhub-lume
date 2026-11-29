@@ -43,8 +43,13 @@ func self_route_selected(mode, key_prefix, ob) {
   let want_stream = bool(get(ob, "stream", false));
   let tools = get(ob, "tools", null);
   let has_tools = (tools != null and len(tools) > 0);
-  // 流式 / 带 tools 的请求不切（流式 failover 未实现；工具执行仍依赖 tsm-hub）
-  if (want_stream or has_tools) { return false; }
+  // 带 tools 的请求仍不切（工具执行面部分仍在 tsm-hub）。
+  // 流式由独立开关 LUME_STREAM_ROUTE 控制（默认 off），避免一次性切 70% 流量。
+  if (has_tools) { return false; }
+  if (want_stream) {
+    let sm = env_or("LUME_STREAM_ROUTE", "off");
+    if (sm != "on") { return false; }
+  }
   if (mode == "on") { return true; }
 
   // 白名单：LUME_SELF_ROUTE_KEYS=前缀1,前缀2
@@ -102,6 +107,24 @@ func try_self_route(mode, key_prefix, body, st) {
                                { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
                                str(get(fp, "method", "fastpath")));
     return { status: 200, type: "application/json", body: stringify(resp) };
+  }
+
+  // 流式：用 proxy_stream 直连选中的 provider（单候选，不做中途 failover——
+  // tsm-hub 自身流式也是写头后不重试，语义等价）。观测/计费交给 on_chunk。
+  if (bool(get(ob, "stream", false))) {
+    let target = router.pick(str(get(ob, "model", "")));
+    if (target == null) { return null; }
+    let rq = router.to_request_stream(ob, target);
+    return { proxy_stream: {
+      url: str(get(rq, "url", "")), method: "POST",
+      headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
+      timeout: 300, allow_private: true,
+      on_chunk: func(chunk) {
+        edge.observe_chunk(st, chunk);
+        billing.observe_chunk(st, chunk);
+        return chunk;   // 原样透传
+      },
+    }};
   }
 
   let rr = router.call_failover(ob, str(get(ob, "model", "")));
