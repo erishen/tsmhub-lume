@@ -565,6 +565,11 @@ tool "echo", "原样回显文本，用于测试。", { text: string }, func(arg)
   return str(get(arg, "text", ""));
 };
 
+tool "query_exchange_rate", "查询汇率：1 单位 from 货币等于多少 to 货币（默认 CNY）。",
+  { from: string, to: string }, func(arg) {
+  return tools_local.query_exchange_rate(get(arg, "from", ""), get(arg, "to", "CNY"));
+};
+
 tool "calc", "计算数学表达式，支持四则运算 + 括号 + 函数（sqrt/pow/abs/min/max/round/floor/ceil/log/exp）。",
   { expression: string }, func(arg) {
   return tools_local.calc(str(get(arg, "expression", "")));

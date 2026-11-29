@@ -121,3 +121,26 @@ export func get_time() {
   // UTC+8 固定偏移（对齐 tsm-hub toolDef 的「北京时间」语义）
   return strftime("%Y-%m-%d %H:%M:%S", now() + 8 * 3600);
 }
+
+// 汇率查询：复刻 tsm-hub tools.go:748-790（open.er-api.com，10s 超时）
+export func query_exchange_rate(from, to) {
+  let f = upper(trim(str(from)));
+  if (len(f) == 0) { return "error: missing 'from'"; }
+  let t = upper(trim(str(to)));
+  if (len(t) == 0) { t = "CNY"; }
+  let r = http_get("https://open.er-api.com/v6/latest/" + f, { timeout: 10, max_bytes: 1048576 });
+  let code = int(get(r, "status", 0));
+  if (code == 0) { return "error: rate service unreachable"; }
+  let j = try(() => json(str(get(r, "body", ""))));
+  if (j.err != null) { return "error: invalid rate response"; }
+  if (str(get(j.ok, "result", "")) != "success") {
+    return "汇率查询失败（" + str(get(j.ok, "error-type", "")) + "）";
+  }
+  let rates = get(j.ok, "rates", {});
+  let rate = get(rates, t, null);
+  if (rate == null) {
+    return "不支持的目标货币 \"" + t + "\"（可用：USD/EUR/JPY/HKD/GBP/CNY 等）";
+  }
+  return "1 " + f + " = " + str(round(float(rate) * 10000) / 10000) + " " + t +
+         "（更新时间 " + str(get(j.ok, "time_last_update_utc", "")) + "）";
+}
