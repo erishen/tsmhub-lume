@@ -6,6 +6,7 @@
 // 全部端点用 env LUME_ADMIN_LOCAL 开关控制（off=全代理，逗号分隔端点名=按端点切）。
 
 import "router.lume" as router;
+import "routes_data.lume" as data;
 
 let AD = "/app/tsmhub-data";
 
@@ -324,6 +325,8 @@ func save_config(cfg) {
   // Lume 无 rename 内建：read_file(tmp) 再 write_file(dst) 覆盖（单写者，无并发）
   let raw = read_file(tmp);
   write_file(dst, str(raw));
+  // 无 unlink 内建：至少把含完整凭据的临时文件清空，避免长期残留
+  write_file(tmp, "");
   return true;
 }
 
@@ -372,8 +375,15 @@ export func create_key(body) {
   if (j.err != null) { return { status: 400, error: "invalid json" }; }
   let c = config_obj();
   let ks = get(c, "keys", []);
-  // 用 now()+随机串生成（Lume 无 crypto/rand；sha256 保证不可逆）
-  let raw = "sk-tr-" + substr(sha256(str(now()) + "-" + str(len(ks)) + "-seed"), 0, 48);
+  // 熵来自内核 CSPRNG（/proc/sys/kernel/random/uuid），不可预测。
+  // 读不到就 fail-closed，绝不退回时间戳+计数器那类可推导种子。
+  let u1 = read_file("/proc/sys/kernel/random/uuid");
+  let u2 = read_file("/proc/sys/kernel/random/uuid");
+  if (u1 == null or u2 == null) {
+    return { status: 500, error: "CSPRNG unavailable; key not created" };
+  }
+  let entropy = replace(trim(str(u1)), "-", "") + replace(trim(str(u2)), "-", "");
+  let raw = "sk-tr-" + substr(sha256(entropy), 0, 48);
   let hash = sha256(raw);
   let rec = {
     id: substr(hash, 0, 12), name: str(get(j.ok, "name", "")),
@@ -501,6 +511,46 @@ export func clear_usage() {
   return { status: 200, ok: true, cleared: true, files: n };
 }
 
+// 取 URL 的 host（不含端口），只接受 http(s) 绝对 URL 与域名。
+func host_of(url) {
+  let u = str(url);
+  let rest = "";
+  if (substr(u, 0, 8) == "https://") { rest = substr(u, 8, len(u) - 8); }
+  else if (substr(u, 0, 7) == "http://") { rest = substr(u, 7, len(u) - 7); }
+  else { return ""; }
+  let slash = str_index(rest, "/");
+  if (slash > 0) { rest = substr(rest, 0, slash); }
+  if (str_index(rest, "@") > 0) { return ""; }   // 拒绝 userinfo
+  let colon = str_index(rest, ":");
+  if (colon > 0) { rest = substr(rest, 0, colon); }
+  return lower(rest);
+}
+
+func str_index(s, ch) {
+  let v = str(s);
+  for (i in range(0, len(v))) {
+    if (substr(v, i, i + 1) == str(ch)) { return i; }
+  }
+  return -1;
+}
+
+func probe_host_allowed(url) {
+  let h = host_of(url);
+  if (len(h) == 0) { return false; }
+  // 裸 IP（含 IPv6 方括号）一律不接受，避免私网/元数据地址
+  // 纯数字/点/冒号/方括号形式（十进制、十六进制、IPv6 字面量）一律拒绝
+  if (len(regex("^[0-9.:\\[]+$", h)) > 0) { return false; }
+  // 必须出现在静态路由源登记的 provider base_url 里
+  let ps = data.providers();
+  for (k in keys(ps)) {
+    let pv = get(ps, k, {});
+    let b = str(get(pv, "base_url", ""));
+    if (len(b) == 0) { b = str(get(pv, "base", "")); }
+    if (len(b) > 0 and host_of(b) == h) { return true; }
+  }
+  return false;
+}
+
 // POST /api/providers/probe 或 /api/models/refresh —— 探测 provider 的 /v1/models
 // 返回 {statuses: {provider_id: "ok"|"error:..."}}
 export func probe_providers() {
@@ -510,6 +560,13 @@ export func probe_providers() {
     if (!bool(get(p, "enabled", false))) { continue; }
     let pid = str(get(p, "id", ""));
     let base = str(get(p, "base_url", ""));
+    // SSRF/凭据外带防护：base_url 必须与 src/routes_data.lume 静态登记的
+    // provider host 一致（该源不能通过管理 API 改写）。否则跳过，不发请求、
+    // 不带 Bearer。也拒绝裸 IP / 私网字面量。
+    if (!probe_host_allowed(base)) {
+      put(statuses, pid, "skipped: untrusted base_url (no request, no key sent)");
+      continue;
+    }
     let keyenv = str(get(p, "api_key", ""));
     let key = "";
     if (substr(keyenv, 0, 5) == "env:") { key = str(env(substr(keyenv, 5, len(keyenv) - 5))); }

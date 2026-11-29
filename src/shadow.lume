@@ -253,7 +253,7 @@ export func compare(st) {
       [ts, substr(ts, 0, 10), str(get(st, "shadow_proto", "")),
        str(get(st, "key_prefix", "")), str(get(st, "model", "")),
        me, se, int(get(ms, "frames", 0)), int(get(ss, "frames", 0)),
-       substr(mc, 0, 200), substr(sc, 0, 200), mt, stt, mf, sf,
+       sha256(str(mc)), sha256(str(sc)), mt, stt, mf, sf,
        cm ? 1 : 0, cu ? 1 : 0, cf ? 1 : 0, ce ? 1 : 0, all ? 1 : 0]);
     return;
   }
@@ -281,7 +281,7 @@ export func compare(st) {
     "values (?,?,?,?,?,?,?,?,?,?,?)",
     [ts, substr(ts, 0, 10), str(get(st, "shadow_proto", "")),
      str(get(st, "key_prefix", "")), str(get(st, "model", "")),
-     substr(mc, 0, 200), substr(sc, 0, 200), mt, stt, ok ? 1 : 0, note]);
+     sha256(str(mc)), sha256(str(sc)), mt, stt, ok ? 1 : 0, note]);
 }
 
 // 查询比对结果（供评估迁移 readiness）

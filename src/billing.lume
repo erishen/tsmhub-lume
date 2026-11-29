@@ -140,5 +140,11 @@ export func usage(days) {
   let by_day = sql_query(BILLING_DB,
     "select day, sum(total_tokens) tt, sum(cost_usd) cost, count(*) n " +
     "from lume_usage group by day order by day desc limit " + str(n));
+  // 只回显尾部 4 位：12 字符前缀属于部分凭据，不直接暴露
+  for (r in by_key) {
+    let kp = str(get(r, "key_prefix", ""));
+    if (len(kp) > 4) { put(r, "key_prefix", "…" + substr(kp, len(kp) - 4, len(kp))); }
+    else { put(r, "key_prefix", "…"); }
+  }
   return { by_key: by_key, by_day: by_day, source: "lume_billing" };
 }

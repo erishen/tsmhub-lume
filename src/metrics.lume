@@ -14,7 +14,24 @@
 let MDB = env("EDGE_DB");
 if (MDB == null or str(MDB) == "") { MDB = ".data/edge.db"; }
 
-func q(s) { return "\"" + str(s) + "\""; }
+// Prometheus 标签值转义：\, "、换行必须先转义，否则客户端可控的 model
+// 可注入任意样本行（伪造 up{job="tsm-hub"} 1 等）。
+func q(s) {
+  let v = str(s);
+  v = replace(v, "\\", "\\\\");
+  v = replace(v, "\"", "\\\"");
+  v = replace(v, "\n", "\\n");
+  v = replace(v, "\r", "\\r");
+  return "\"" + v + "\"";
+}
+
+// 标签值白名单：只允许有限字符集，长度封顶；异常值统一归为 "other"。
+func safe_label(s) {
+  let v = str(s);
+  if (len(v) == 0 or len(v) > 64) { return "other"; }
+  if (len(regex("^[a-zA-Z0-9._:/-]+$", v)) == 0) { return "other"; }
+  return v;
+}
 
 func table_exists(name) {
   let rows = sql_query(MDB, "select name from sqlite_master where type='table' and name=?", [str(name)]);
@@ -87,7 +104,7 @@ export func render() {
   out = out + help_type("tsm_hub_usage_tokens_total", "counter", "Total tokens by model");
   out = out + help_type("tsm_hub_usage_cost_usd_total", "counter", "Cost USD by model (micro)");
   for (r in urows) {
-    let lbl = "model=" + q(str(get(r, "model", "")));
+    let lbl = "model=" + q(safe_label(get(r, "model", "")));
     out = out + sample("tsm_hub_usage_requests_total", lbl, int(get(r, "n", 0)));
     out = out + sample("tsm_hub_usage_tokens_total", lbl, int(get(r, "tt", 0)));
     // 微美元整数，避免浮点截断（面板若按美元读需 /1e6）
@@ -106,8 +123,8 @@ export func render() {
   }
   out = out + help_type("tsm_hub_upstream_error_classes_total", "counter", "Provider errors by class");
   for (r in erows) {
-    let lbl = "provider=" + q(str(get(r, "provider", ""))) +
-              ",class=" + q(str(get(r, "error_class", "")));
+    let lbl = "provider=" + q(safe_label(get(r, "provider", ""))) +
+              ",class=" + q(safe_label(get(r, "error_class", "")));
     out = out + sample("tsm_hub_upstream_error_classes_total", lbl, int(get(r, "n", 0)));
   }
 
@@ -125,7 +142,7 @@ export func render() {
   for (r in frows) {
     let rt = str(get(r, "route", ""));
     let total = int(get(r, "n", 0));
-    let lbl = "route=" + q(rt);
+    let lbl = "route=" + q(safe_label(rt));
     for (le in les) {
       let bound = str(le);
       let v = total;

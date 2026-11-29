@@ -84,8 +84,8 @@
 > **生产已启用比例放量**（`LUME_SELF_ROUTE_PCT=10`，提交 `a61ec4d`）：
 > ⚠️ 原 hash 用 `int(str(char))`，Lume 对字母返回 0 → 所有 key hash=0 → PCT=10 实际
 > 会切 **100%**。已改为 `sha256` + `regex("[0-9]+")` 提取数字聚合，分布均匀。
-> 验证：`sk-tr-key11`(hash=3) 自路由（真实模型名 Qwen/Qwen3-8B + 账单落账）；
-> `sk-tr-key12`(hash=22) 回落 tsm-hub。当前约 10% 非流式无工具请求由 Lume 直连 provider。
+> 验证：`sk-tr-key*`(hash=3) 自路由（真实模型名 Qwen/Qwen3-8B + 账单落账）；
+> `sk-tr-key*`(hash=22) 回落 tsm-hub。当前约 10% 非流式无工具请求由 Lume 直连 provider。
 > 下一档：`on`（全量）。流式/带 tools 仍全部转发 tsm-hub。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
@@ -379,3 +379,28 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 - **回滚**：先停 tsmhub-lume，再启动 tsm-hub 容器；把 `.env` 的
   `LUME_SELF_ROUTE` / `LUME_STREAM_ROUTE` / `LUME_TOOLS_ROUTE` / `LUME_ADMIN_LOCAL`
   置 off；Prometheus 目标改回 `tsm-hub:9070/metrics`。
+
+## 安全 / 合规审计（2026-11-29）
+
+已修复：
+
+- **key 生成**：原 `now()+计数器` 可预测，改为内核 CSPRNG
+  （`/proc/sys/kernel/random/uuid` ×2 → sha256），读取失败即 fail-closed。
+- **指标注入**：`metrics.q()` 转义 `\ " \n \r`；model/provider/route 增加白名单
+  与长度上限，异常归为 `other`，防止客户端伪造样本行。
+- **对话内容落库**：影子比对只存正文 `sha256` 与 token 数，不再落原文；
+  `/api/edge/shadow` 增加审批闸门。
+- **凭据外带**：`probe_providers` 的 `base_url` 必须命中静态路由源登记的 host，
+  否则跳过（不发请求、不带 Bearer）；拒绝 IP 字面量与 userinfo。
+- **fetch MCP SSRF**：逐跳手动跟随并校验重定向；拒绝 IP/数字型主机/IPv6 私有段；
+  DNS 结果 pin 到 agent 防重绑定；流式读取按 max_bytes 截断；错误码不含 URL。
+- **文件与权限**：`config.json` 临时文件写后清空；`.env`/audit.db/memory.db 等
+  收紧到 0600；git 身份改由 gitignored `.env` 注入；文档示例 key 占位化。
+
+待用户决策（未改，避免破坏现有登录/自动化）：
+
+1. 管理面目前没有 HTTP 认证，`TSM_WRITE_GATE` 默认 `off`，角色来自前端 `?role=`。
+   容器只发布 `127.0.0.1`，但同网络容器可达。要满足严格合规需启用
+   `HTPASSWD_FILE` 并把闸门设为 `execute`/`approve`——会改变前端登录与自动化调用方式。
+2. Grafana 数据卷沿用 `admin/admin`，建议用 `grafana cli admin reset-admin-password` 重置。
+3. `WORKSPACE` 整棵工作区以 `:rw` 挂进 mcp-fs/mcp-git；如需最小权限应收窄子目录。

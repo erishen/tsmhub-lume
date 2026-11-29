@@ -613,6 +613,9 @@ get "/api/edge/usage", (req) => {
 
 // 影子比对结果（只读；默认无数据，需显式开启 SHADOW_PROTOCOL/SHADOW_UPSTREAM）
 get "/api/edge/shadow", (req) => {
+  // 影子比对含 key 前缀与模型响应指纹，只对审批角色开放
+  let g = guard.check(req, "approve");
+  if (not get(g, "allowed", false)) { return deny(g); }
   let qp = get(req, "query_params", {});
   return { status: 200, type: "application/json",
            body: stringify(shadow.results(get(qp, "days", 7))) };
