@@ -601,6 +601,27 @@ tool "execute_code", "在 Docker 沙箱中执行代码（python/javascript/shell
   return "error: sandbox no content";
 };
 
+// ---- agent 工具目录：本地化（不再从 tsm-hub 同步）----
+// agent-httpd 启动时 GET /v1/tools 同步目录、POST /v1/tools/invoke 调用代理工具。
+// 返回空目录 → router 不注册任何代理工具；agent 只用本文件顶层声明的 10 个本地 tool。
+// 这样带 client_tools 的请求也不再依赖 tsm-hub 执行工具。
+// 注意：精确路由优先于 /v1/* 通配（framework.c:241 literal→dynamic→prefix）。
+get "/v1/tools", (req) => {
+  return { status: 200, type: "application/json",
+           body: stringify({ object: "list", tools: [] }) };
+};
+post "/v1/tools/invoke", (req) => {
+  return { status: 404, type: "application/json",
+           body: stringify({ error: "no proxy tools (all tools are local)" }) };
+};
+// 目录同步：mcps/skills 也返回空（agent 的 MCP 工具来自本地配置，skills 来自 skills_init）
+get "/v1/mcps", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ mcps: [] }) };
+};
+get "/v1/skills", (req) => {
+  return { status: 200, type: "application/json", body: stringify({ skills: [] }) };
+};
+
 // ---- 客户端 LLM API（token 转发服务）----
 // 整个 /v1/* 空间原样透传到上游：客户端用自己的 sk-tr- Key 直连 Lume
 // （X-Api-Key 头 / ?api_key= 或 Bearer），上游负责 Key 鉴权 + 智能路由 + 转发。
