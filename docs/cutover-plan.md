@@ -373,7 +373,9 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   named volume 用 `name: tsm-hub_*` 复用原数据（Prometheus 30 天历史保留）。
 - **实现说明**：首字节时间戳用 SQLite `strftime('%f','now')` 取毫秒
   （不依赖框架改动），已验证输出为小数秒（如 sum=16.302），无需重编 lume 二进制。
-- **已知遗留（不影响 tsm-hub 下线）**：`keys/:id/plaintext` 本地返回 404（明文不可恢复）。
+- **已知差异（不影响 tsm-hub 下线）**：`keys/:id/plaintext` 返回 404 —— 与 tsm-hub
+  重启后行为一致（服务端只存哈希、明文仅创建时返回一次）；仅「创建后 2 分钟内回看」
+  因 Lume 无跨请求可变内存态而不可用，且不应把明文落盘。
 - **回滚**：先停 tsmhub-lume，再启动 tsm-hub 容器；把 `.env` 的
   `LUME_SELF_ROUTE` / `LUME_STREAM_ROUTE` / `LUME_TOOLS_ROUTE` / `LUME_ADMIN_LOCAL`
   置 off；Prometheus 目标改回 `tsm-hub:9070/metrics`。

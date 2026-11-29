@@ -392,7 +392,13 @@ get "/api/keys/:id/plaintext", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
-  if (admin.is_local("keys")) { return { status: 404, type: "application/json", body: stringify({ ok: false, error: "明文 key 在本地模式不可用（tsm-hub 已下线）" }) }; }
+  // tsm-hub 同样只保存哈希：明文只在创建时返回一次，2 分钟回看窗口依赖其进程内
+  // revealMap。Lume 无跨请求可变内存态，且不应把明文落盘，故一律 404（对存量 key
+  // 与 tsm-hub 重启后的行为完全一致）。
+  if (admin.is_local("keys")) {
+    return { status: 404, type: "application/json",
+      body: stringify({ ok: false, error: "key 明文仅创建时返回一次；服务端只保存哈希" }) };
+  }
   return api.proxy("GET", "/api/admin/keys/" + id + "/plaintext" + qs(req), null);
 };
 
