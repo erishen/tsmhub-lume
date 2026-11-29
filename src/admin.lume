@@ -192,4 +192,104 @@ export func overview() {
   };
 }
 
+// ---- 批量只读端点（config.json 静态数据 + 文件目录）----
+
+// GET /api/providers —— config.providers[]（脱敏 api_key：env: 引用保留，明文遮蔽）
+export func providers() {
+  let c = config_obj();
+  let ps = get(c, "providers", []);
+  let out = [];
+  for (p in ps) {
+    let r = {
+      id: get(p, "id", ""), name: get(p, "name", ""), base_url: get(p, "base_url", ""),
+      models: get(p, "models", []), enabled: get(p, "enabled", false),
+      weight: get(p, "weight", 0), priority: get(p, "priority", 0),
+      protocol: get(p, "protocol", "openai"),
+    };
+    let k = str(get(p, "api_key", ""));
+    if (substr(k, 0, 5) == "env:") { put(r, "api_key", k); }         // env: 引用原样回显
+    else if (len(k) > 0) { put(r, "api_key", substr(k, 0, 6) + "…"); } // 明文脱敏
+    push(out, r);
+  }
+  return stringify({ providers: out });
+}
+
+// GET /api/models —— config.providers[].models 扁平化（近似 catalog）
+export func models() {
+  let c = config_obj();
+  let out = [];
+  for (p in get(c, "providers", [])) {
+    let pid = str(get(p, "id", ""));
+    for (m in get(p, "models", [])) {
+      push(out, { id: str(m), provider_id: pid, owned_by: pid });
+    }
+  }
+  return stringify({ object: "list", data: out });
+}
+
+// GET /api/mcps —— config.settings.mcps（静态部分；无运行时连接状态）
+export func mcps() {
+  let s = get(config_obj(), "settings", {});
+  return stringify({ mcps: get(s, "mcps", {}) });
+}
+
+// GET /api/fastpath —— fastpath_plugins/ 与 fastpath_promoted/ 文件列表
+export func fastpath() {
+  let plugins = files(AD + "/fastpath_plugins");
+  let promoted = files(AD + "/fastpath_promoted");
+  let out = [];
+  for (f in plugins) {
+    let n = str(f);
+    if (contains(n, ".js")) { push(out, { name: substr(n, 0, len(n) - 3), promoted: false }); }
+  }
+  for (f in promoted) {
+    let n = str(f);
+    if (contains(n, ".js")) { push(out, { name: substr(n, 0, len(n) - 3), promoted: true }); }
+  }
+  return stringify({ plugins: out });
+}
+
+// GET /api/skills —— settings.skills_dir 目录（SKILL.md 清单）
+export func skills() {
+  let s = get(config_obj(), "settings", {});
+  let dir = str(get(s, "skills_dir", ""));
+  let out = [];
+  if (len(dir) > 0) {
+    let fs = files(dir);
+    for (f in fs) { if (str(f) == "SKILL.md") { push(out, str(f)); } }
+  }
+  return stringify({ skills: out, dir: dir });
+}
+
+// GET /api/platforms —— 静态上游平台列表（从 config providers 派生）
+export func platforms() {
+  let c = config_obj();
+  let out = [];
+  for (p in get(c, "providers", [])) { push(out, str(get(p, "id", ""))); }
+  return stringify({ platforms: out });
+}
+
+// GET /api/tools —— 运行时工具目录无法本地等价（agent-httpd 已本地工具），返回空
+export func tools() { return stringify({ object: "list", tools: [] }); }
+
+// GET /api/sandbox/status —— config.settings.sandbox（docker 可用性未知，保守 false）
+export func sandbox_status() {
+  let s = get(config_obj(), "settings", {});
+  return stringify({ enabled: bool(get(get(s, "sandbox", {}), "enabled", false)),
+                     docker_ok: false, languages: [] });
+}
+
+// GET /api/a2a/overview / tasks —— a2a-tasks 目录文件数（近似）
+export func a2a_overview() {
+  let fs = files(AD + "/a2a-tasks");
+  return stringify({ tasks: len(fs), active: 0 });
+}
+export func a2a_tasks() { return stringify({ tasks: [] }); }
+
+// GET /api/external-tools —— config.external_tools[]（静态部分）
+export func external_tools() {
+  let c = config_obj();
+  return stringify({ tools: get(c, "external_tools", []), ignored: get(get(c, "settings", {}), "ignored_mcp_servers", []) });
+}
+
 export func is_local(name) { return local_on(name); }

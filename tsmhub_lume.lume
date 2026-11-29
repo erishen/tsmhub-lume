@@ -180,6 +180,7 @@ get "/api/overview", (req) => {
 
 // ---- Providers ----
 get "/api/providers", (req) => {
+  if (admin.is_local("roviders")) { return { status: 200, type: "application/json", body: admin.providers() }; }
   return api.proxy("GET", "/api/admin/providers" + qs(req), null);
 };
 
@@ -188,6 +189,7 @@ get "/api/balances", (req) => {
 };
 
 get "/api/models", (req) => {
+  if (admin.is_local("models")) { return { status: 200, type: "application/json", body: admin.models() }; }
   return api.proxy("GET", "/api/admin/models/catalog" + qs(req), null);
 };
 
@@ -293,30 +295,37 @@ get "/api/cost-warnings", (req) => {
 
 // ---- 能力池 ----
 get "/api/tools", (req) => {
+  if (admin.is_local("tools")) { return { status: 200, type: "application/json", body: admin.tools() }; }
   return api.proxy("GET", "/api/admin/tools" + qs(req), null);
 };
 
 get "/api/skills", (req) => {
+  if (admin.is_local("skills")) { return { status: 200, type: "application/json", body: admin.skills() }; }
   return api.proxy("GET", "/api/admin/skills" + qs(req), null);
 };
 
 get "/api/mcps", (req) => {
+  if (admin.is_local("mcps")) { return { status: 200, type: "application/json", body: admin.mcps() }; }
   return api.proxy("GET", "/api/admin/mcps" + qs(req), null);
 };
 
 get "/api/fastpath", (req) => {
+  if (admin.is_local("fastpath")) { return { status: 200, type: "application/json", body: admin.fastpath() }; }
   return api.proxy("GET", "/api/admin/fastpath" + qs(req), null);
 };
 
 get "/api/a2a/overview", (req) => {
+  if (admin.is_local("2a/overview")) { return { status: 200, type: "application/json", body: admin.a2a_overview() }; }
   return api.proxy("GET", "/api/admin/a2a/overview" + qs(req), null);
 };
 
 get "/api/sandbox/status", (req) => {
+  if (admin.is_local("sandbox/status")) { return { status: 200, type: "application/json", body: admin.sandbox_status() }; }
   return api.proxy("GET", "/api/admin/sandbox/status" + qs(req), null);
 };
 
 get "/api/platforms", (req) => {
+  if (admin.is_local("latforms")) { return { status: 200, type: "application/json", body: admin.platforms() }; }
   return api.proxy("GET", "/api/admin/upstream-platforms" + qs(req), null);
 };
 
@@ -328,6 +337,7 @@ post "/api/tools/invoke", (req) => {
 };
 
 get "/api/a2a/tasks", (req) => {
+  if (admin.is_local("2a/tasks")) { return { status: 200, type: "application/json", body: admin.a2a_tasks() }; }
   return api.proxy("GET", "/api/admin/a2a/tasks" + qs(req), null);
 };
 
@@ -402,6 +412,7 @@ delete "/api/memory", (req) => {
 
 // ---- 外部能力采纳（candidates/adopt/suggest/ignore）----
 get "/api/external-tools", (req) => {
+  if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.external_tools() }; }
   return api.proxy("GET", "/api/admin/external-tools" + qs(req), null);
 };
 
