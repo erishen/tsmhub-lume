@@ -396,6 +396,12 @@ export func client_stream(method, req) {
       (str(mode) == "fastpath" or str(mode) == "canary" or str(mode) == "on")) {
     let self_ans = try_self_route(str(mode), str(get(st, "key_prefix", "")), b, st);
     if (self_ans != null) { return self_ans; }   // 命中自路由：直接返回，不走 tsm-hub
+    // tsm-hub 已删除：不能再回落到 base()（现在指向自身，会自代理）。
+    // on 模式下所有请求都应被自路由接管，到这里说明全部 provider 候选失败。
+    if (str(mode) == "on") {
+      return { status: 502, type: "application/json",
+        body: stringify({ error: "all providers failed", error_type: "upstream_exhausted" }) };
+    }
   }
 
   // 影子比对（默认关闭）：只在 SHADOW_PROTOCOL/SHADOW_UPSTREAM 都设置时，
@@ -483,6 +489,8 @@ export func health() {
   }
   return {
     ok: true,
+    // 黑盒探针（blackbox.yml http_healthz）要求 body 匹配 "status":"ok"
+    status: "ok",
     service: "tsmhub-lume",
     upstream: base(),
     providers_total: total,
