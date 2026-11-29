@@ -45,20 +45,24 @@ func num(v) {
   return 0;
 }
 
-// 由 config.providers[].models 反查 model → provider，供 Grafana 的 provider 过滤使用
-func provider_of(model) {
+// 每次 render 只构建一次 model→provider 映射，避免按 model 重复读 105KB config
+func provider_map() {
   let root = env("TSM_HUB_DATA");
   if (root == null or str(root) == "") { root = "/app/tsmhub-data"; }
   let raw = read_file(str(root) + "/config.json");
-  if (raw == null) { return "other"; }
+  let out = {};
+  if (raw == null) { return out; }
   let j = try(() => json(str(raw)));
-  if (j.err != null) { return "other"; }
+  if (j.err != null) { return out; }
   for (pv in get(j.ok, "providers", [])) {
-    for (m in get(pv, "models", [])) {
-      if (str(m) == str(model)) { return safe_label(get(pv, "id", "other")); }
-    }
+    let pid = safe_label(get(pv, "id", "other"));
+    for (m in get(pv, "models", [])) { put(out, str(m), pid); }
   }
-  return "other";
+  return out;
+}
+
+func provider_of(model, pmap) {
+  return str(get(pmap, str(model), "other"));
 }
 
 // 输出一行 Prometheus 样本（HELP/TYPE 由 section 统一写）
@@ -74,6 +78,7 @@ func help_type(name, typ, desc) {
 
 export func render() {
   let out = "";
+  let pmap = provider_map();
 
   // ---- provider 健康（来自 lume_health，对齐 metrics.go:183-200）----
   let hrows = [];
@@ -123,7 +128,7 @@ export func render() {
   out = out + help_type("tsm_hub_usage_cost_usd_total", "counter", "Estimated cost in USD by provider (cumulative)");
   for (r in urows) {
     let md = safe_label(get(r, "model", ""));
-    let pv = provider_of(md);
+    let pv = provider_of(md, pmap);
     let lbl = "model=" + q(md) + ",provider=" + q(pv);
     out = out + sample("tsm_hub_usage_requests_total", lbl, int(get(r, "n", 0)));
     out = out + sample("tsm_hub_usage_tokens_total", lbl, int(get(r, "tt", 0)));
@@ -167,10 +172,18 @@ export func render() {
       let bound = str(le);
       let v = total;
       if (bound != "+Inf") {
-        let b = sql_query(MDB,
-          "select count(*) n from lume_first_byte where route=? and seconds<=?",
-          [rt, float(bound)]);
-        if (len(b) > 0) { v = int(get(b[0], "n", 0)); }
+        let idx = 0;
+        for (x in les) {
+          if (str(x) == bound) { break; }
+          idx = idx + 1;
+        }
+        let cols = "";
+        for (i in range(len(les) - 1)) {
+          if (i > 0) { cols = cols + ","; }
+          cols = cols + "sum(case when seconds<=" + str(les[i]) + " then 1 else 0 end) b" + str(i);
+        }
+        let b = sql_query(MDB, "select " + cols + " from lume_first_byte where route=?", [rt]);
+        if (len(b) > 0) { v = int(get(b[0], "b" + str(idx), 0)); }
       }
       out = out + sample("tsm_hub_http_first_byte_seconds_bucket",
                          lbl + ",le=" + q(bound), v);

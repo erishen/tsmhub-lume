@@ -134,6 +134,8 @@ func try_self_route(mode, key_prefix, body, st) {
 
   // ② canary/on：自路由到 provider（非流式 failover）
   if (mode != "canary" and mode != "on") { return null; }
+  // 整个请求只解析一次 config.json，贯穿 pick/failover，避免 20+ 次重复解析
+  let cfg = router.load_cfg();
   let sel = self_route_selected(mode, key_prefix, ob);
   if (!sel) { return null; }
 
@@ -145,7 +147,7 @@ func try_self_route(mode, key_prefix, body, st) {
   // 流式：用 proxy_stream 直连选中的 provider（单候选，不做中途 failover——
   // tsm-hub 自身流式也是写头后不重试，语义等价）。观测/计费交给 on_chunk。
   if (bool(get(ob, "stream", false))) {
-    let target = router.pick(str(get(ob, "model", "")));
+    let target = router.pick_with(cfg, str(get(ob, "model", "")));
     if (target == null) { return null; }
     let rq = router.to_request_stream(ob, target);
     let started = telemetry.now_ms();
@@ -166,7 +168,7 @@ func try_self_route(mode, key_prefix, body, st) {
     }};
   }
 
-  let rr = router.call_failover(ob, str(get(ob, "model", "")));
+  let rr = router.call_failover_with(cfg, ob, str(get(ob, "model", "")));
   let code = int(get(rr, "status", 0));
   if (code < 200 or code >= 300) { return null; }   // 失败回落 tsm-hub
 
@@ -383,9 +385,13 @@ export func client_stream(method, req) {
   // 鉴权权威已迁到 Lume：客户端 key 必须存在于 config.keys 且 enabled。
   // 注意 client_auth 会回退到服务端 TSM_CLIENT_KEY（该 key 也在 config 里），
   // 所以未带 key 的请求仍由 Playground 的服务端 key 授权；带了非法 key 则拒绝。
-  if (method == "POST" and !admin.key_allows(auth, "")) {
-    return { status: 401, type: "application/json",
-      body: stringify({ error: "invalid_api_key", error_type: "authentication_error" }) };
+  let keyrec = null;
+  if (method == "POST") {
+    keyrec = admin.key_record(auth);
+    if (keyrec == null or !bool(get(keyrec, "enabled", false))) {
+      return { status: 401, type: "application/json",
+        body: stringify({ error: "invalid_api_key", error_type: "authentication_error" }) };
+    }
   }
   let b = get(req, "body", null);
   // 每请求独立的观测状态。闭包捕获 st（map 引用）——Lume 闭包不捕获外层
@@ -400,11 +406,21 @@ export func client_stream(method, req) {
   // Lume 已是鉴权权威，必须同时掌管额度；失败在转发前拒绝，不打扰上游。
   if (method == "POST") {
     let kp = str(get(st, "key_prefix", ""));
-    if (!billing.rate_ok(kp, billing.rpm_limit())) {
+    let q = get(keyrec, "quota", {});
+    let rpm = int(get(q, "rpm", 0));
+    if (rpm <= 0) { rpm = billing.rpm_limit(); }
+    if (!billing.rate_ok(kp, rpm)) {
       return { status: 429, type: "application/json",
                body: stringify({ error: "rate_limited", type: "rate_limited" }) };
     }
-    if (!billing.quota_ok(kp)) {
+    let dt = int(get(q, "daily_tokens", 0));
+    let dc = float(get(q, "max_cost_usd", 0));
+    if (dt > 0 or dc > 0) {
+      if (!billing.quota_ok_for(kp, dt, dc)) {
+        return { status: 402, type: "application/json",
+                 body: stringify({ error: "quota_exhausted", type: "quota_exhausted" }) };
+      }
+    } else if (!billing.quota_ok(kp)) {
       return { status: 402, type: "application/json",
                body: stringify({ error: "quota_exhausted", type: "quota_exhausted" }) };
     }
@@ -469,15 +485,16 @@ export func chat(body) {
       body: { ok: false, error: "未配置 TSM_CLIENT_KEY，请在服务端设置 sk-tr-… 客户端 Key 后再用 Playground" },
     };
   }
-  let r = fetch_json("POST", "/v1/chat/completions", body, true);
-  if (not get(r, "ok", false)) {
-    let code = int(get(r, "status", 0));
-    if (code == 0) { code = 502; }
-    let msg = str(get(r, "err", ""));
-    if (len(msg) == 0) { msg = "上游返回 HTTP " + str(code); }
-    return { status: code, body: { ok: false, error: msg } };
+  // 直接复用进程内自路由：避免 HTTP 回环占满 worker（workers=2 时曾可自死锁）
+  let st = { buf: "", done: false, key_prefix: substr(client_key(), 0, 12), model: "" };
+  let ans = try_self_route("on", str(get(st, "key_prefix", "")), str(body), st);
+  if (ans == null) {
+    return { status: 502, body: { ok: false, error: "all providers failed" } };
   }
-  return { status: 200, body: get(r, "data") };
+  let code = int(get(ans, "status", 200));
+  let raw = get(ans, "body", "");
+  let j = try(() => json(str(raw)));
+  return { status: code, body: j.err == null ? j.ok : { ok: false, error: str(raw) } };
 }
 
 // 健康检查：tsm-hub 已下线，进程活着即健康；provider 数据来自本地。

@@ -125,9 +125,16 @@ func tool_data(r) {
   };
 }
 
+// 本地工具数据包装（不再经 HTTP 退休上游）
+func local_data(payload) {
+  let j = try(() => json(str(payload)));
+  if (j.err != null) { return { ok: false, status: 500, data: null, err: "bad local data" }; }
+  return { ok: true, status: 200, data: j.ok, err: "" };
+}
+
 tool "tsm_overview", "Get the tsm-hub gateway console overview: provider/route/key counts, today and total token usage and cost, provider health and recent audit logs.",
   {}, func(arg) {
-    return tool_data(api.fetch_json("GET", "/api/admin/overview", null, false));
+    return tool_data(local_data(stringify(api.overview())));
   };
 
 tool "tsm_usage", "Get tsm-hub usage statistics aggregated per day for the last N days (1-90, default 7).",
@@ -135,22 +142,22 @@ tool "tsm_usage", "Get tsm-hub usage statistics aggregated per day for the last 
     let days = int(get(arg, "days", 7));
     if (days <= 0) { days = 7; }
     if (days > 90) { days = 90; }
-    return tool_data(api.fetch_json("GET", "/api/admin/usage?days=" + str(days), null, false));
+    return tool_data(local_data(admin.usage(days, 50)));
   };
 
 tool "tsm_routes", "List the tsm-hub model routing table (model -> provider targets with failover strategy).",
   {}, func(arg) {
-    return tool_data(api.fetch_json("GET", "/api/admin/routes", null, false));
+    return tool_data(local_data(stringify({ routes: get(admin.config_obj(), "routes", []) })));
   };
 
 tool "tsm_keys", "List tsm-hub issued API keys (id/name/prefix/quota/enabled; never includes plaintext keys).",
   {}, func(arg) {
-    return tool_data(api.fetch_json("GET", "/api/admin/keys", null, false));
+    return tool_data(local_data(admin.keys_list()));
   };
 
 tool "tsm_provider_health", "Get health status of all upstream providers (healthy/half-open, failure counts, last errors).",
   {}, func(arg) {
-    return tool_data(api.fetch_json("GET", "/api/admin/health", null, false));
+    return tool_data(local_data(stringify(health.snapshot())));
   };
 
 // ---- 健康 / 元信息 / 首屏 ----

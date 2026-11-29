@@ -70,8 +70,12 @@ export func rate_ok(key_prefix, rpm) {
 
 // 日额度：token / 美元（任一超限即拒）
 export func quota_ok(key_prefix) {
-  let dt = daily_tokens();
-  let dc = daily_cost();
+  return quota_ok_for(key_prefix, daily_tokens(), daily_cost());
+}
+
+export func quota_ok_for(key_prefix, dt_limit, dc_limit) {
+  let dt = int(dt_limit);
+  let dc = float(dc_limit);
   if (dt <= 0 and dc <= 0) { return true; }
   let day = substr(strftime("%Y-%m-%dT%H:%M:%SZ", now()), 0, 10);
   let rows = sql_query(BILLING_DB,

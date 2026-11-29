@@ -85,6 +85,23 @@ export func usage(days, limit) {
   let lim = int(limit); if (lim <= 0 or lim > 500) { lim = 50; }
   // 列目录（Lume 有 files() 内建，返回文件名数组）
   let files = files(AD + "/usage");
+  // 12k+ 行 JSONL 每次解析要数秒；用「文件名+字节数」做指纹，命中则直接返回
+  // SQLite 里的聚合结果。Lume 模块级 map 不跨请求持久，所以缓存落盘。
+  let fp = "v2:" + str(n) + ":" + str(lim) + ";";
+  for (f in files) {
+    let fname = str(f);
+    if (contains(fname, ".jsonl")) {
+      let raw = read_file(AD + "/usage/" + fname);
+      if (raw != null) { fp = fp + fname + ":" + str(len(str(raw))) + ";"; }
+    }
+  }
+  let RDB = env("EDGE_DB");
+  if (RDB == null or str(RDB) == "") { RDB = ".data/edge.db"; }
+  sql_write(str(RDB), "create table if not exists usage_rollup (fp text, payload text)");
+  let hit = sql_query(str(RDB), "select payload from usage_rollup where fp=?", [fp]);
+  if (len(hit) > 0 and get(hit[0], "payload", null) != null) {
+    return str(get(hit[0], "payload", ""));
+  }
   let cutoff = now() - n * 86400;
   let cutoff_day = int(replace(strftime("%Y-%m-%d", cutoff), "-", ""));
   let by_day = {};
@@ -110,23 +127,29 @@ export func usage(days, limit) {
       // 近 N 天过滤（前端 7/14/30/90 切换）
       if (int(replace(day, "-", "")) < cutoff_day) { continue; }
       // 日聚合
-      let dd = get(by_day, day, { requests: 0, tokens: 0, cost: 0.0 });
+      let dd = get(by_day, day, { day: day, requests: 0, tokens: 0, cost: 0.0, cost_usd: 0.0 });
+      put(dd, "day", day);
       put(dd, "requests", int(get(dd, "requests", 0)) + 1);
       put(dd, "tokens", int(get(dd, "tokens", 0)) + pt + ct);
       put(dd, "cost", float(get(dd, "cost", 0)) + cost);
+      put(dd, "cost_usd", float(get(dd, "cost_usd", 0)) + cost);
       put(by_day, day, dd);
       // 模型聚合
-      let mm = get(by_model, model, { requests: 0, tokens: 0, cost: 0.0 });
+      let mm = get(by_model, model, { model: model, requests: 0, tokens: 0, cost: 0.0, cost_usd: 0.0 });
+      put(mm, "model", model);
       put(mm, "requests", int(get(mm, "requests", 0)) + 1);
       put(mm, "tokens", int(get(mm, "tokens", 0)) + pt + ct);
       put(mm, "cost", float(get(mm, "cost", 0)) + cost);
+      put(mm, "cost_usd", float(get(mm, "cost_usd", 0)) + cost);
       put(by_model, model, mm);
       // key 聚合（前端 Usage 页按 key 展示）
       let kid = str(get(d, "key_id", ""));
-      let kk = get(by_key, kid, { requests: 0, tokens: 0, cost: 0.0 });
+      let kk = get(by_key, kid, { key_id: kid, requests: 0, tokens: 0, cost: 0.0, cost_usd: 0.0 });
+      put(kk, "key_id", kid);
       put(kk, "requests", int(get(kk, "requests", 0)) + 1);
       put(kk, "tokens", int(get(kk, "tokens", 0)) + pt + ct);
       put(kk, "cost", float(get(kk, "cost", 0)) + cost);
+      put(kk, "cost_usd", float(get(kk, "cost_usd", 0)) + cost);
       put(by_key, kid, kk);
       total = total + 1;
       if (len(recent) < lim) { push(recent, d); }
@@ -145,10 +168,14 @@ export func usage(days, limit) {
     put(agg, "tokens", int(get(agg, "tokens", 0)) + int(get(d, "tokens", 0)));
     put(agg, "cost_usd", float(get(agg, "cost_usd", 0)) + float(get(d, "cost", 0)));
   }
-  return stringify({
+  let payload = stringify({
     days: days_arr, models: models_arr, keys: keys_arr, recent: recent,
     total: agg, day_map: by_day, model_map: by_model, key_map: by_key,
   });
+  // 只保留当前指纹的聚合，避免缓存表无限增长
+  sql_write(str(RDB), "delete from usage_rollup where 1=1", []);
+  sql_write(str(RDB), "insert into usage_rollup values (?, ?)", [fp, payload]);
+  return payload;
 }
 
 // GET /api/keys —— config.keys[]（与 tsm-hub handleListKeys 同字段，不含明文）
@@ -815,16 +842,27 @@ export func balances() {
 
 // /v1/* 的 key 鉴权：客户端提供的 key 必须在 config.keys 里且 enabled。
 // 明文不落库，这里用 sha256 与 config 的 hash 比对。
-export func key_allows(auth, model) {
+export func key_record(auth) {
   let s = str(auth);
-  if (len(s) == 0) { return false; }
+  if (len(s) == 0) { return null; }
   let h = sha256(s);
   let c = config_obj();
   for (k in get(c, "keys", [])) {
-    if (str(get(k, "hash", "")) != h) { continue; }
-    return bool(get(k, "enabled", false));
+    if (str(get(k, "hash", "")) == h) { return k; }
   }
-  return false;
+  return null;
+}
+
+export func key_allows(auth, model) {
+  let k = key_record(auth);
+  if (k == null or !bool(get(k, "enabled", false))) { return false; }
+  // models 白名单（空 = 不限）
+  let ms = get(k, "models", []);
+  if (len(ms) > 0 and len(str(model)) > 0) {
+    for (m in ms) { if (str(m) == str(model)) { return true; } }
+    return false;
+  }
+  return true;
 }
 
 // ---- tsm-hub 删除后的剩余低端点本地替代 ----
@@ -894,7 +932,7 @@ export func external_mcp_candidates() { return stringify({ candidates: [] }); }
 // 低频写端点（fastpath promote/delete、mcps connect/disconnect、
 // external-tools/mcps adopt/ignore）——本地无运行时效果，明确返回 note
 export func noop_write(kind) {
-  return stringify({ ok: true, note: "tsm-hub 已下线；" + str(kind) + " 在本地模式无运行时效果" });
+  return stringify({ ok: false, note: "tsm-hub 已下线；" + str(kind) + " 在本地模式无运行时效果" });
 }
 
 export func is_local(name) { return local_on(name); }

@@ -110,6 +110,22 @@ export func report_failure(pid) {
 }
 
 // 调试/对账视图
+// 单次 SQL 取全表并算好状态，供路由排序一次读取（避免每候选多次 SQL）
+export func snapshot_map() {
+  let raw = sql_query(HEALTH_DB,
+    "select provider_id, down_until, failures, last_fail from lume_health");
+  let out = {};
+  let ts = int(now());
+  for (r in raw) {
+    let pid = str(get(r, "provider_id", ""));
+    let du = int(get(r, "down_until", 0));
+    put(r, "_healthy", du <= ts ? 1 : 0);
+    put(r, "_half", (du > 0 and du <= ts) ? 1 : 0);
+    put(out, pid, r);
+  }
+  return out;
+}
+
 export func snapshot() {
   init_db();
   let rows = sql_query(HEALTH_DB,

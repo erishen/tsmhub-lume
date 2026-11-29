@@ -32,8 +32,9 @@ func cfg() {
   return j.ok;
 }
 
-export func providers() {
-  let c = cfg();
+export func load_cfg() { return cfg(); }
+
+func providers_of(c) {
   if (c == null) { return data.providers(); }
   let out = {};
   for (pv in get(c, "providers", [])) {
@@ -42,11 +43,14 @@ export func providers() {
   return out;
 }
 
-func routes() {
-  let c = cfg();
+export func providers() { return providers_of(cfg()); }
+
+func routes_of(c) {
   if (c == null) { return data.routes(); }
   return get(c, "routes", []);
 }
+
+func routes() { return routes_of(cfg()); }
 
 func key_env_of(pv) {
   let v = str(get(pv, "api_key", ""));
@@ -65,8 +69,8 @@ func base_of(pv) {
 }
 
 // 找精确路由，找不到用 model="" 兜底路由；返回 target 列表（未排序）
-func targets_for(model) {
-  let rs = routes();
+func targets_for_of(c, model) {
+  let rs = routes_of(c);
   let chosen = null;
   for (r in rs) {
     if (str(get(r, "model", "")) == str(model)) { chosen = r; break; }
@@ -79,6 +83,8 @@ func targets_for(model) {
   if (chosen == null) { return []; }
   return get(chosen, "targets", []);
 }
+
+func targets_for(model) { return targets_for_of(cfg(), model); }
 
 // 按健康度 + priority 返回候选（对齐 tsm-hub router.go:110-160）：
 //   健康池正常排序；半开候选 priority + 罚分(5)；熔断中的排最后；
@@ -102,19 +108,23 @@ func sort_by_effprio(pool) {
   return out;
 }
 
-export func ordered_targets(model) {
-  let src = targets_for(model);
+export func ordered_targets_with(c, model) {
+  let src = targets_for_of(c, model);
   let healthy = [];
   let halfopen = [];
   let cooling = [];
   let penalty = env_num("LUME_HALF_PENALTY", 5);
+  let hm = health.snapshot_map();
   for (t in src) {
     let pid = str(get(t, "provider_id", ""));
     let p = int(get(t, "priority", 100));
-    if (!health.available(pid)) {
+    let hrow = get(hm, pid, null);
+    let ok = hrow != null and bool(get(hrow, "_healthy", false));
+    let half = hrow != null and bool(get(hrow, "_half", false));
+    if (!ok) {
       put(t, "_effprio", 999999);
       push(cooling, t);
-    } else if (health.half_open(pid)) {
+    } else if (half) {
       put(t, "_effprio", p + penalty);
       push(halfopen, t);
     } else {
@@ -137,13 +147,15 @@ export func ordered_targets(model) {
   return sort_by_effprio(pool);
 }
 
+export func ordered_targets(model) { return ordered_targets_with(cfg(), model); }
+
 // 选第一个候选（等价 tsm-hub failover 排序后的首个 target）
-export func pick(model) {
-  let ts = ordered_targets(model);
+export func pick_with(c, model) {
+  let ts = ordered_targets_with(c, model);
   if (len(ts) == 0) { return null; }
   let t = ts[0];
   let pid = str(get(t, "provider_id", ""));
-  let pv = get(providers(), pid, null);
+  let pv = get(providers_of(c), pid, null);
   if (pv == null or !bool(get(pv, "enabled", false))) { return null; }
   return {
     provider_id: pid,
@@ -179,13 +191,15 @@ func to_request_ex(ob, target, keep_stream) {
   return { url: base + "/chat/completions", headers: hdrs, body: stringify(body) };
 }
 
+export func pick(model) { return pick_with(cfg(), model); }
+
 export func to_request(ob, target) { return to_request_ex(ob, target, false); }
 export func to_request_stream(ob, target) { return to_request_ex(ob, target, true); }
 
 // route target → 可直接调用的目标（含 provider base/key）
-func resolve(t) {
+func resolve_of(c, t) {
   let pid = str(get(t, "provider_id", ""));
-  let pv = get(providers(), pid, null);
+  let pv = get(providers_of(c), pid, null);
   if (pv == null or !bool(get(pv, "enabled", false))) { return null; }
   return {
     provider_id: pid,
@@ -196,14 +210,16 @@ func resolve(t) {
   };
 }
 
+func resolve(t) { return resolve_of(cfg(), t); }
+
 // 非流式 failover：按健康排序逐候选调用，失败上报健康并切下一个。
 // 流式 failover 尚未实现（SSE 已写出部分无法撤回，与 tsm-hub 断流重试语义不同）。
-export func call_failover(ob, model) {
-  let ts = ordered_targets(model);
+export func call_failover_with(c, ob, model) {
+  let ts = ordered_targets_with(c, model);
   let attempts = 0;
   let failed = [];
   for (t in ts) {
-    let target = resolve(t);
+    let target = resolve_of(c, t);
     if (target == null) { continue; }
     let r = call(ob, target);
     attempts = attempts + 1;
@@ -225,6 +241,8 @@ export func call_failover(ob, model) {
     attempts: attempts, failover: attempts > 1,
   };
 }
+
+export func call_failover(ob, model) { return call_failover_with(cfg(), ob, model); }
 
 // 同步调用（影子验证用非流式）：返回 {status, body, model, provider_id}
 export func call(ob, target) {

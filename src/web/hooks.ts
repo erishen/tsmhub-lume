@@ -38,6 +38,9 @@ export function useAction(role: string) {
     setMsg('')
     try {
       const result = await fn()
+      if (result && result.ok === false) {
+        throw new Error(result.note || result.error || '操作未生效')
+      }
       setMsg('操作成功')
       done?.(result)
     } catch (e: any) {
