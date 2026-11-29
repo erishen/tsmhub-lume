@@ -12,7 +12,7 @@
 // SECRET / API_KEY / PASSWORD / CREDENTIAL 的变量，那些名字在 DSL 里恒为 null。
 // 上游是回环/私网地址，http_* 默认拒绝，因此显式 allow_private: true。
 
-// 观测钩子（observation only）：tsm-hub 仍是唯一鉴权/计费权威，这里只在
+// 观测钩子（observation only）：Lume 已是鉴权/计费权威，这里只在
 // 流式响应尾部解析 usage 写入独立观测表，用于与上游对账。不计费、不限流。
 import "edge.lume" as edge;
 import "shadow.lume" as shadow;
