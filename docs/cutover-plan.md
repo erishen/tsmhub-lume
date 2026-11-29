@@ -362,3 +362,13 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > **剩余仍代理 tsm-hub 的 4 个低频端点**：fastpath/generate、tools/invoke、
 > a2a/invoke、external-mcps/suggest——涉及 LLM 生成 / MCP 执行 / A2A，本地等价
 > 需较大改动。若接受这 4 个功能缺失，tsm-hub 可停机。
+
+> **tsm-hub 已可停机（2026-11-29 最终状态）**：
+> 19 个前端 API 全 200、全部本地化；聊天/agent/工具/管理 CRUD/LLM 生成
+> 全部走 Lume 自路由或本地实现。tsm-hub 60s 仅 1 条无效探测（401，来自 agent
+> 缓存的 router 代理，实际不依赖）。
+> - 干净镜像 `Dockerfile.clean`（11 层）替代累积 129 层的 cutover 镜像
+> - 停机方式：`docker compose stop tsm-hub`（在 tsm-hub 项目目录）
+> - 回滚：重新启动 tsm-hub + `LUME_ADMIN_LOCAL=off` + `LUME_SELF_ROUTE=off`
+> - 已停 tsm-hub 后需确认：prometheus 抓取会失败（可改 target 到 tsmhub-lume:18108）、
+>   MCP 桥接（mcp-*）独立容器不受影响
