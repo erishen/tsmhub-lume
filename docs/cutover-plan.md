@@ -371,10 +371,9 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   另修复 `usage_cost_usd_total` 指标名（原误写 `_micro_total`，Grafana 读不到）。
 - **支撑服务**：10 个 MCP/监控容器迁入本项目，用 `include` 合并为单 compose 项目；
   named volume 用 `name: tsm-hub_*` 复用原数据（Prometheus 30 天历史保留）。
-- **已知遗留（不影响 tsm-hub 下线）**：
-  1. 首字节的时间戳用 SQLite `strftime('%f','now')` 取毫秒（不依赖框架改动），
-     已验证输出为小数秒（如 sum=16.302），无需重编 lume 二进制。
-  2. `keys/:id/plaintext` 本地返回 404（明文不可恢复）。
+- **实现说明**：首字节时间戳用 SQLite `strftime('%f','now')` 取毫秒
+  （不依赖框架改动），已验证输出为小数秒（如 sum=16.302），无需重编 lume 二进制。
+- **已知遗留（不影响 tsm-hub 下线）**：`keys/:id/plaintext` 本地返回 404（明文不可恢复）。
 - **回滚**：先停 tsmhub-lume，再启动 tsm-hub 容器；把 `.env` 的
   `LUME_SELF_ROUTE` / `LUME_STREAM_ROUTE` / `LUME_TOOLS_ROUTE` / `LUME_ADMIN_LOCAL`
   置 off；Prometheus 目标改回 `tsm-hub:9070/metrics`。
