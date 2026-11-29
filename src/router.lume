@@ -245,7 +245,7 @@ export func call_failover_with(c, ob, model) {
 export func call_failover(ob, model) { return call_failover_with(cfg(), ob, model); }
 
 // 同步调用（影子验证用非流式）：返回 {status, body, model, provider_id}
-export func call(ob, target) {
+func call_once(ob, target) {
   let rq = to_request(ob, target);
   let r = http_post(str(get(rq, "url", "")), {
     headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
@@ -257,4 +257,12 @@ export func call(ob, target) {
     provider_id: str(get(target, "provider_id", "")),
     model: str(get(target, "model", "")),
   };
+}
+
+// 瞬断重试一次：仅网络错误(status=0)/5xx；框架无 sleep，故立即重试。
+export func call(ob, target) {
+  let r = call_once(ob, target);
+  let code = int(get(r, "status", 0));
+  if (code == 0 or code >= 500) { r = call_once(ob, target); }
+  return r;
 }

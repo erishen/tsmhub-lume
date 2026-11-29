@@ -67,8 +67,16 @@ func extract_usage(acc) {
 
 // on_chunk 回调：逐块累积，[DONE] 到达时解析 usage 落观测表，**原样返回块**。
 // st 是每请求独立的 map（闭包捕获 map 引用；Lume 闭包不捕获外层 let 绑定）。
+// 流式缓冲只保留尾部，避免长回答占用 O(完整响应) 内存；
+// usage 一般在末尾帧，尾部窗口足够解析。
+func append_capped(old, chunk) {
+  let s = str(old) + str(chunk);
+  if (len(s) > 65536) { s = substr(s, len(s) - 65536, 65536); }
+  return s;
+}
+
 export func observe_chunk(st, chunk) {
-  put(st, "buf", str(get(st, "buf", "")) + str(chunk));
+  put(st, "buf", append_capped(get(st, "buf", ""), chunk));
   if (bool(get(st, "done", false))) { return chunk; }
   if (contains(str(chunk), "[DONE]")) {
     put(st, "done", true);

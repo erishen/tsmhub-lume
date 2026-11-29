@@ -29,11 +29,6 @@ func admin_json(path) {
 }
 
 // 配置中的 providers/routes/keys/settings（原始 JSON 文本，保留精度）
-export func config_raw() {
-  let raw = read_file(AD + "/config.json");
-  if (raw == null) { return "{}"; }
-  return str(raw);
-}
 
 export func config_obj() {
   let raw = read_file(AD + "/config.json");
@@ -210,10 +205,6 @@ export func audit_logs(limit) {
 }
 
 // GET /api/memory —— SQLite memory.db
-export func memory() {
-  let rows = sql_query(AD + "/memory.db", "select \"key\" as key, value, updated_at from memory order by updated_at desc");
-  return stringify({ memories: rows });
-}
 
 // 前端 Memory 页读 entries；本地 memory.db 用 key/value/updated_at 列
 export func memory_entries() {
@@ -392,15 +383,16 @@ export func tools() { return stringify({ object: "list", tools: [] }); }
 export func sandbox_status() {
   let s = get(config_obj(), "settings", {});
   return stringify({ enabled: bool(get(get(s, "sandbox", {}), "enabled", false)),
-                     docker_ok: false, languages: [] });
+                     docker_ok: false, languages: [],
+                     note: "本地模式：execute_code 通过 MCP 沙箱执行；docker 状态未探测" });
 }
 
 // GET /api/a2a/overview / tasks —— a2a-tasks 目录文件数（近似）
 export func a2a_overview() {
   let fs = files(AD + "/a2a-tasks");
-  return stringify({ tasks: len(fs), active: 0 });
+  return stringify({ tasks: len(fs), active: 0, note: "本地模式：A2A 任务执行不可用" });
 }
-export func a2a_tasks() { return stringify({ tasks: [] }); }
+export func a2a_tasks() { return stringify({ tasks: [], note: "本地模式：A2A 任务执行不可用" }); }
 
 // GET /api/external-tools —— config.external_tools[]（静态部分）
 export func external_tools() {
@@ -675,6 +667,14 @@ func probe_host_allowed(url) {
   return false;
 }
 
+// 探测用 GET：网络错误/5xx 立即重试一次（框架无 sleep）
+func http_get_retry(url, opts) {
+  let r = http_get(url, opts);
+  let code = int(get(r, "status", 0));
+  if (code == 0 or code >= 500) { r = http_get(url, opts); }
+  return r;
+}
+
 // POST /api/providers/probe 或 /api/models/refresh —— 探测 provider 的 /v1/models
 // 返回 {statuses: {provider_id: "ok"|"error:..."}}
 export func probe_providers(body) {
@@ -691,7 +691,7 @@ export func probe_providers(body) {
       if (substr(key, 0, 4) == "env:") { key = str(env(substr(key, 4, len(key) - 4))); }
       let hdrs = { Accept: "application/json" };
       if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
-      let r = http_get(host_root(adhoc) + "/models", { headers: hdrs, timeout: 15, allow_private: true });
+      let r = http_get_retry(host_root(adhoc) + "/models", { headers: hdrs, timeout: 15, allow_private: true });
       let code = int(get(r, "status", 0));
       let models = [];
       if (code >= 200 and code < 300) {
@@ -724,7 +724,7 @@ export func probe_providers(body) {
     if (len(base) == 0) { put(statuses, pid, "no base_url"); continue; }
     let hdrs = { "Accept": "application/json" };
     if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
-    let r = http_get(base + "/models", { headers: hdrs, timeout: 15, allow_private: true });
+    let r = http_get_retry(base + "/models", { headers: hdrs, timeout: 15, allow_private: true });
     let code = int(get(r, "status", 0));
     if (code >= 200 and code < 300) { put(statuses, pid, "ok"); }
     else { put(statuses, pid, "http " + str(code)); }
@@ -886,13 +886,11 @@ export func key_allows(auth, model) {
 // 这些端点的运行时数据来源（profile 调用统计、网关内存记忆、MCP 连接态）
 // 只存在于 tsm-hub 进程内；Lume 无等价状态，返回同形状的空值并记录能力缺口。
 
-// GET /api/memory —— Lume 无 remember/recall 工具，记忆条目恒为空
-export func memory_list() { return stringify({ entries: [] }); }
-
-// GET /api/cost-warnings —— Lume 的 billing 在 edge.db，未做 key 预算快照
+// GET /api/cost-warnings —— Lume 未做 key 预算快照，返回空列表
 export func cost_warnings() { return stringify({ warnings: [], count: 0 }); }
 
-// GET /api/models/recommendations —— 场景推荐依赖 tsm-hub 的 appScenarios 静态表
+// GET /api/memory —— Lume 无 remember/recall 工具，记忆条目恒为空
+
 export func model_recommendations() {
   let ms = models_list();
   let mj = try(() => json(str(ms)));
