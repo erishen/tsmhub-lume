@@ -3,9 +3,13 @@
 FROM alpine:3.20 AS runtime
 RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
  && apk add --no-cache curl sqlite-libs
+# arm64 用含 on_chunk/hex_decode 的本地 0.15.0；其它架构退回官方 0.14.2
+# （能启动，但流式观测/首字节指标会自动降级，不会崩）。
+ARG TARGETARCH=arm64
 COPY --from=lume-bin:0.14.2 /usr/local/bin/lume /usr/local/bin/lume
-COPY lume-0.15.0-arm64 /usr/local/bin/lume
-RUN chmod 755 /usr/local/bin/lume \
+COPY lume-0.15.0-arm64 /tmp/lume-arm64
+RUN if [ "$TARGETARCH" = "arm64" ]; then cp /tmp/lume-arm64 /usr/local/bin/lume; fi \
+ && chmod 755 /usr/local/bin/lume \
  && addgroup -S -g 10001 lume \
  && adduser -S -D -H -u 10001 -G lume lume \
  && mkdir -p /app/www /app/.data

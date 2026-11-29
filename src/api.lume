@@ -380,6 +380,13 @@ export func client_stream(method, req) {
     return { status: 400, type: "application/json", body: stringify({ error: "invalid path" }) };
   }
   let auth = client_auth(req);
+  // 鉴权权威已迁到 Lume：客户端 key 必须存在于 config.keys 且 enabled。
+  // 注意 client_auth 会回退到服务端 TSM_CLIENT_KEY（该 key 也在 config 里），
+  // 所以未带 key 的请求仍由 Playground 的服务端 key 授权；带了非法 key 则拒绝。
+  if (method == "POST" and !admin.key_allows(auth, "")) {
+    return { status: 401, type: "application/json",
+      body: stringify({ error: "invalid_api_key", error_type: "authentication_error" }) };
+  }
   let b = get(req, "body", null);
   // 每请求独立的观测状态。闭包捕获 st（map 引用）——Lume 闭包不捕获外层
   // let 绑定，所以必须用 map 原地 put 才能跨块累积（见 poc/on-chunk-test.lume）。

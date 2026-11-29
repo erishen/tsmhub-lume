@@ -695,6 +695,20 @@ export func balances() {
   return stringify({ providers: out });
 }
 
+// /v1/* 的 key 鉴权：客户端提供的 key 必须在 config.keys 里且 enabled。
+// 明文不落库，这里用 sha256 与 config 的 hash 比对。
+export func key_allows(auth, model) {
+  let s = str(auth);
+  if (len(s) == 0) { return false; }
+  let h = sha256(s);
+  let c = config_obj();
+  for (k in get(c, "keys", [])) {
+    if (str(get(k, "hash", "")) != h) { continue; }
+    return bool(get(k, "enabled", false));
+  }
+  return false;
+}
+
 // ---- tsm-hub 删除后的剩余低端点本地替代 ----
 // 这些端点的运行时数据来源（profile 调用统计、网关内存记忆、MCP 连接态）
 // 只存在于 tsm-hub 进程内；Lume 无等价状态，返回同形状的空值并记录能力缺口。

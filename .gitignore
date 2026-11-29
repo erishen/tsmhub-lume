@@ -1,5 +1,5 @@
 # 构建物
-www/app.js
+# www/app.js 是 Dockerfile.clean 直接 COPY 的预构建产物，必须入库
 www/app.js.map
 
 # 依赖
