@@ -32,14 +32,14 @@ export function useLoad<T>(loader: () => Promise<T>, deps: any[] = []) {
 export function useAction(role: string) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const run = async (fn: () => Promise<any>, done?: () => void) => {
+  const run = async (fn: () => Promise<any>, done?: (result?: any) => void) => {
     if (busy) return
     setBusy(true)
     setMsg('')
     try {
-      await fn()
+      const result = await fn()
       setMsg('操作成功')
-      done?.()
+      done?.(result)
     } catch (e: any) {
       setMsg(`操作失败：${e?.message || e}`)
     } finally {

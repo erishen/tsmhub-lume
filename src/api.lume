@@ -524,7 +524,7 @@ export func overview() {
     if (au.err == null) { logs = get(au.ok, "logs", []); }
     let us = try(() => json(admin.usage(90, 1)));
     let total = {};
-    if (us.err == null) { total = get(us.ok, "models", {}); }
+    if (us.err == null) { total = get(us.ok, "total", {}); }
     let cw = try(() => json(admin.cost_warnings()));
     let warnings = [];
     if (cw.err == null) { warnings = get(cw.ok, "warnings", []); }
@@ -532,7 +532,7 @@ export func overview() {
       ok: true, upstream: base(),
       providers: int(get(ov, "providers", 0)), healthy: int(get(ov, "healthy", 0)),
       routes: int(get(ov, "routes", 0)), keys: int(get(ov, "keys", 0)),
-      requests_total: int(get(get(ov, "today", {}), "requests", 0)),
+      requests_total: int(get(total, "requests", 0)),
       today: get(ov, "today", {}), total: total, warnings: warnings,
       providers_health: hmod.snapshot(), recent_logs: logs,
       errors: { overview: "", warnings: "", health: "", audit: "" },

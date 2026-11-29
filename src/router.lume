@@ -20,16 +20,53 @@ func env_num(name, fallback) {
   return fallback;
 }
 
+// 配置源：优先读管理面写入的 config.json；读不到才回退静态 routes_data
+// （全新部署/回滚场景）。这样控制台改 provider/route 会立即改变实际流量。
+func cfg() {
+  let root = env("TSM_HUB_DATA");
+  if (root == null or str(root) == "") { root = "/app/tsmhub-data"; }
+  let raw = read_file(str(root) + "/config.json");
+  if (raw == null) { return null; }
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  return j.ok;
+}
+
+export func providers() {
+  let c = cfg();
+  if (c == null) { return data.providers(); }
+  let out = {};
+  for (pv in get(c, "providers", [])) {
+    put(out, str(get(pv, "id", "")), pv);
+  }
+  return out;
+}
+
+func routes() {
+  let c = cfg();
+  if (c == null) { return data.routes(); }
+  return get(c, "routes", []);
+}
+
+func key_env_of(pv) {
+  let v = str(get(pv, "api_key", ""));
+  // substr 第三参数是「长度」：前 4 个字符才是 "env:"
+  if (substr(v, 0, 4) == "env:") { return substr(v, 4, len(v) - 4); }
+  return str(get(pv, "key_env", ""));
+}
+
 // 测试/影子可覆盖 provider base（如指向 mock），生产留空用配置里的真实端点。
 func base_of(pv) {
   let override = env("LUME_ROUTER_BASE");
   if (override != null and len(str(override)) > 0) { return str(override); }
-  return str(get(pv, "base", ""));
+  let b = str(get(pv, "base_url", ""));
+  if (len(b) == 0) { b = str(get(pv, "base", "")); }
+  return b;
 }
 
 // 找精确路由，找不到用 model="" 兜底路由；返回 target 列表（未排序）
 func targets_for(model) {
-  let rs = data.routes();
+  let rs = routes();
   let chosen = null;
   for (r in rs) {
     if (str(get(r, "model", "")) == str(model)) { chosen = r; break; }
@@ -106,13 +143,13 @@ export func pick(model) {
   if (len(ts) == 0) { return null; }
   let t = ts[0];
   let pid = str(get(t, "provider_id", ""));
-  let pv = get(data.providers(), pid, null);
+  let pv = get(providers(), pid, null);
   if (pv == null or !bool(get(pv, "enabled", false))) { return null; }
   return {
     provider_id: pid,
     model: str(get(t, "model", "")),
     base: base_of(pv),
-    key_env: str(get(pv, "key_env", "")),
+    key_env: key_env_of(pv),
     priority: int(get(t, "priority", 100)),
   };
 }
@@ -148,13 +185,13 @@ export func to_request_stream(ob, target) { return to_request_ex(ob, target, tru
 // route target → 可直接调用的目标（含 provider base/key）
 func resolve(t) {
   let pid = str(get(t, "provider_id", ""));
-  let pv = get(data.providers(), pid, null);
+  let pv = get(providers(), pid, null);
   if (pv == null or !bool(get(pv, "enabled", false))) { return null; }
   return {
     provider_id: pid,
     model: str(get(t, "model", "")),
     base: base_of(pv),
-    key_env: str(get(pv, "key_env", "")),
+    key_env: key_env_of(pv),
     priority: int(get(t, "priority", 100)),
   };
 }

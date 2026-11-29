@@ -47,6 +47,12 @@ export func init_db() {
     "key_prefix text, ts int)");
   sql_write(BILLING_DB, "create table if not exists lume_bill_audit (" +
     "ts text, key_prefix text, event text, detail text)");
+  let rv = env("DATA_RETENTION_DAYS");
+  let days = 30;
+  if (rv != null and str(rv) != "") { days = int(str(rv)); }
+  let cutoff = strftime("%Y-%m-%d", now() - days * 86400);
+  sql_write(BILLING_DB, "delete from lume_usage where day < ?", [cutoff]);
+  sql_write(BILLING_DB, "delete from lume_bill_audit where substr(ts,1,10) < ?", [cutoff]);
 }
 
 // RPM 滑动窗口（SQLite 共享态：workers>1 时进程内存不互通，必须用共享库）

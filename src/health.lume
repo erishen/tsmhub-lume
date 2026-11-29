@@ -112,7 +112,19 @@ export func report_failure(pid) {
 // 调试/对账视图
 export func snapshot() {
   init_db();
-  return sql_query(HEALTH_DB,
+  let rows = sql_query(HEALTH_DB,
     "select provider_id, failures, last_fail, last_ok, down_until, requests, errors, latency_ms " +
     "from lume_health order by provider_id");
+  let ts = int(now());
+  let out = [];
+  for (r in rows) {
+    let du = int(get(r, "down_until", 0));
+    let healthy = 1;
+    if (du > ts) { healthy = 0; }
+    put(r, "id", str(get(r, "provider_id", "")));
+    put(r, "healthy", healthy);
+    put(r, "status", healthy == 1 ? "ok" : "down");
+    push(out, r);
+  }
+  return out;
 }

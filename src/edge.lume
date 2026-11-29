@@ -22,6 +22,12 @@ export func init_db() {
     "ts text, day text, key_prefix text, model text, " +
     "prompt_tokens int, completion_tokens int, total_tokens int, " +
     "cost_est real, source text)");
+  let rv = env("DATA_RETENTION_DAYS");
+  let days = 30;
+  if (rv != null and str(rv) != "") { days = int(str(rv)); }
+  let cutoff = strftime("%Y-%m-%d", now() - days * 86400);
+  sql_write(EDGE_DB, "delete from edge_audit where substr(ts,1,10) < ?", [cutoff]);
+  sql_write(EDGE_DB, "delete from edge_usage_obs where day < ?", [cutoff]);
 }
 
 // 审计：detail 走 ? 绑定，避免 SQL 注入。actor 只记 key 前缀，不落明文。

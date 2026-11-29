@@ -50,6 +50,7 @@ services:
     environment:
       TSM_BASE: ${TSM_BASE:-http://127.0.0.1:9070}
       TSM_WRITE_GATE: ${TSM_WRITE_GATE:-off}
+      DATA_RETENTION_DAYS: ${DATA_RETENTION_DAYS:-30}
       LUME_MGMT_ALLOWED_IPS: ${LUME_MGMT_ALLOWED_IPS:-}
       # 文件不存在时 admin_secret() 返回空串（上游未开鉴权的情况）。
       TSM_ADMIN_FILE: /app/.data/admin.token

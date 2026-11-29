@@ -15,6 +15,12 @@ export func init_db() {
     "ts real, provider text, error_class text)");
   sql_write(TELEM_DB, "create table if not exists lume_first_byte (" +
     "ts real, route text, seconds real)");
+  let rv = env("DATA_RETENTION_DAYS");
+  let days = 30;
+  if (rv != null and str(rv) != "") { days = int(str(rv)); }
+  let cutoff = now() - days * 86400;
+  sql_write(TELEM_DB, "delete from lume_error_classes where ts < ?", [cutoff]);
+  sql_write(TELEM_DB, "delete from lume_first_byte where ts < ?", [cutoff]);
 }
 
 // Lume 的 now() 只有秒级精度；SQLite 的 strftime('%f','now') 给出毫秒。

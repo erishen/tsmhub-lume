@@ -195,7 +195,7 @@ get "/api/balances", (req) => {
 
 get "/api/models", (req) => {
   if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
-  if (admin.is_local("models")) { return { status: 200, type: "application/json", body: admin.models() }; }
+  if (admin.is_local("models")) { return { status: 200, type: "application/json", body: admin.models_list() }; }
   return api.proxy("GET", "/api/admin/models/catalog" + qs(req), null);
 };
 
@@ -470,7 +470,7 @@ post "/api/a2a/invoke", (req) => {
 
 get "/api/memory", (req) => {
   if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
-  if (admin.is_local("memory")) { return { status: 200, type: "application/json", body: admin.memory_list() }; }
+  if (admin.is_local("memory")) { return { status: 200, type: "application/json", body: admin.memory_entries() }; }
   return api.proxy("GET", "/api/admin/memory" + qs(req), null);
 };
 

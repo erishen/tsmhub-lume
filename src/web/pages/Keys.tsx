@@ -35,9 +35,11 @@ export function KeysPage({ role }: { role: string }) {
           },
           role,
         ),
-      () => {
+      (res?: any) => {
         setForm(false)
         reload()
+        const plain = g(res, 'key')
+        if (plain) setRevealed(`新建 Key（仅显示一次，请立即复制）：${plain}`)
       },
     )
   }
@@ -140,13 +142,10 @@ export function KeysPage({ role }: { role: string }) {
                   className="btn sm"
                   disabled={act.busy}
                   onClick={() =>
-                    act.run(async () => {
-                      const res = await API.revealKey(String(g(r, 'id')), role)
-                      setRevealed(`Key「${g(r, 'name')}」明文：${g(res, 'key')}`)
-                    })
+                    setRevealed('Key 明文仅在创建时返回一次；服务端只保存哈希，无法重新查看。请新建 Key 并立即复制。')
                   }
                 >
-                  明文
+                  明文说明
                 </button>
                 <button className="btn sm" disabled={act.busy} onClick={() => act.run(() => API.toggleKey(String(g(r, 'id')), role), reload)}>
                   {g(r, 'enabled') ? '停用' : '启用'}

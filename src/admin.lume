@@ -88,6 +88,7 @@ export func usage(days, limit) {
   let cutoff = now() - n * 86400;
   let by_day = {};
   let by_model = {};
+  let by_key = {};
   let recent = [];
   let total = 0;
   for (f in files) {
@@ -117,11 +118,34 @@ export func usage(days, limit) {
       put(mm, "tokens", int(get(mm, "tokens", 0)) + pt + ct);
       put(mm, "cost", float(get(mm, "cost", 0)) + cost);
       put(by_model, model, mm);
+      // key 聚合（前端 Usage 页按 key 展示）
+      let kid = str(get(d, "key_id", ""));
+      let kk = get(by_key, kid, { requests: 0, tokens: 0, cost: 0.0 });
+      put(kk, "requests", int(get(kk, "requests", 0)) + 1);
+      put(kk, "tokens", int(get(kk, "tokens", 0)) + pt + ct);
+      put(kk, "cost", float(get(kk, "cost", 0)) + cost);
+      put(by_key, kid, kk);
       total = total + 1;
       if (len(recent) < lim) { push(recent, d); }
     }
   }
-  return stringify({ days: by_day, models: by_model, recent: recent, total: total });
+  // 前端期望数组；同时保留 map 版本给内部聚合使用
+  let days_arr = [];
+  for (k in keys(by_day)) { push(days_arr, get(by_day, k)); }
+  let models_arr = [];
+  for (k in keys(by_model)) { push(models_arr, get(by_model, k)); }
+  let keys_arr = [];
+  for (k in keys(by_key)) { push(keys_arr, get(by_key, k)); }
+  let agg = { requests: total, tokens: 0, cost_usd: 0.0 };
+  for (k in keys(by_day)) {
+    let d = get(by_day, k, {});
+    put(agg, "tokens", int(get(agg, "tokens", 0)) + int(get(d, "tokens", 0)));
+    put(agg, "cost_usd", float(get(agg, "cost_usd", 0)) + float(get(d, "cost", 0)));
+  }
+  return stringify({
+    days: days_arr, models: models_arr, keys: keys_arr, recent: recent,
+    total: agg, day_map: by_day, model_map: by_model, key_map: by_key,
+  });
 }
 
 // GET /api/keys —— config.keys[]（与 tsm-hub handleListKeys 同字段，不含明文）
@@ -150,8 +174,21 @@ export func audit_logs(limit) {
 
 // GET /api/memory —— SQLite memory.db
 export func memory() {
-  let rows = sql_query(AD + "/memory.db", "select key, value, updated_at from memory order by updated_at desc");
+  let rows = sql_query(AD + "/memory.db", "select \"key\" as key, value, updated_at from memory order by updated_at desc");
   return stringify({ memories: rows });
+}
+
+// 前端 Memory 页读 entries；本地 memory.db 用 key/value/updated_at 列
+export func memory_entries() {
+  let rows = sql_query(AD + "/memory.db", "select \"key\" as key, value, updated_at from memory order by updated_at desc");
+  let out = [];
+  for (r in rows) {
+    push(out, {
+      key: str(get(r, "key", "")), value: str(get(r, "value", "")),
+      updated_at: str(get(r, "updated_at", "")),
+    });
+  }
+  return stringify({ entries: out });
 }
 
 // 今日用量聚合（从 usage/*.jsonl 里当天文件）
@@ -215,7 +252,7 @@ export func providers() {
     else if (len(k) > 0) { put(r, "api_key", substr(k, 0, 6) + "…"); } // 明文脱敏
     push(out, r);
   }
-  return stringify({ providers: out });
+  return stringify({ balances: out, providers: out });
 }
 
 // GET /api/models —— config.providers[].models 扁平化（近似 catalog）
@@ -229,6 +266,19 @@ export func models() {
     }
   }
   return stringify({ object: "list", data: out });
+}
+
+// GET /api/models —— 控制台期望 { models: [...] }（/v1/models 保留 OpenAI 形状）
+export func models_list() {
+  let c = config_obj();
+  let out = [];
+  for (p in get(c, "providers", [])) {
+    let pid = str(get(p, "id", ""));
+    for (m in get(p, "models", [])) {
+      push(out, { id: str(m), provider: pid, owned_by: pid });
+    }
+  }
+  return stringify({ models: out });
 }
 
 // GET /api/mcps —— config.settings.mcps（静态部分；无运行时连接状态）
@@ -312,7 +362,7 @@ export func a2a_tasks() { return stringify({ tasks: [] }); }
 // GET /api/external-tools —— config.external_tools[]（静态部分）
 export func external_tools() {
   let c = config_obj();
-  return stringify({ tools: get(c, "external_tools", []), ignored: get(get(c, "settings", {}), "ignored_mcp_servers", []) });
+  return stringify({ tools: get(c, "external_tools", []), external_tools: get(c, "external_tools", []), ignored: get(get(c, "settings", {}), "ignored_mcp_servers", []) });
 }
 
 // ---- 写端点基础设施 ----
@@ -322,12 +372,15 @@ export func external_tools() {
 func save_config(cfg) {
   let dst = AD + "/config.json";
   let tmp = AD + "/.config-lume.tmp";
+  // workers=2：用 flock 串行化整个 read-modify-write，避免并发写互相覆盖
+  lock_file(AD + "/.config-lume.lock", 5000);
   write_file(tmp, stringify(cfg));
   // Lume 无 rename 内建：read_file(tmp) 再 write_file(dst) 覆盖（单写者，无并发）
   let raw = read_file(tmp);
   write_file(dst, str(raw));
   // 无 unlink 内建：至少把含完整凭据的临时文件清空，避免长期残留
   write_file(tmp, "");
+  unlock_file();
   return true;
 }
 
@@ -541,7 +594,12 @@ func probe_host_allowed(url) {
   // 裸 IP（含 IPv6 方括号）一律不接受，避免私网/元数据地址
   // 纯数字/点/冒号/方括号形式（十进制、十六进制、IPv6 字面量）一律拒绝
   if (len(regex("^[0-9.:\\[]+$", h)) > 0) { return false; }
-  // 必须出现在静态路由源登记的 provider base_url 里
+  // 必须出现在当前 config 的 provider 列表里（管理面新增的 provider 可探测）；
+  // 静态路由源仅作为 config 缺失时的回退。
+  for (pv in get(config_obj(), "providers", [])) {
+    let b = str(get(pv, "base_url", ""));
+    if (len(b) > 0 and host_of(b) == h) { return true; }
+  }
   let ps = data.providers();
   for (k in keys(ps)) {
     let pv = get(ps, k, {});
@@ -570,7 +628,7 @@ export func probe_providers() {
     }
     let keyenv = str(get(p, "api_key", ""));
     let key = "";
-    if (substr(keyenv, 0, 5) == "env:") { key = str(env(substr(keyenv, 5, len(keyenv) - 5))); }
+    if (substr(keyenv, 0, 4) == "env:") { key = str(env(substr(keyenv, 4, len(keyenv) - 4))); }
     if (len(base) == 0) { put(statuses, pid, "no base_url"); continue; }
     let hdrs = { "Accept": "application/json" };
     if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
@@ -668,17 +726,29 @@ func env_or(name, fallback) {
 
 // GET /api/observability —— 本地聚合（config + JSONL + audit.db）
 export func observability() {
+  // Prometheus 每 15s 抓一次，顺手清理过期审计记录（无独立定时器）
+  let rv = env("DATA_RETENTION_DAYS");
+  let days = 30;
+  if (rv != null and str(rv) != "") { days = int(str(rv)); }
+  let cutoff = strftime("%Y-%m-%d", now() - days * 86400);
+  sql_write(AD + "/audit.db", "delete from audit_log where substr(ts,1,10) < ?", [cutoff]);
   let ov = overview();
   let u = usage(7, 500);
   let uj = try(() => json(str(u)));
+  let agg = get(uj.ok, "total", {});
   return {
     ok: true,
+    requests_total: int(get(agg, "requests", 0)),
+    errors_total: int(get(get(config_obj(), "settings", {}), "errors_total", 0)),
+    requests_today: int(get(get(ov, "today", {}), "requests", 0)),
+    upstream_requests: int(get(agg, "requests", 0)),
     today: get(ov, "today", {}),
     providers: get(ov, "providers", 0),
     routes: get(ov, "routes", 0),
     keys: get(ov, "keys", 0),
-    days: get(uj.ok, "days", {}),
-    models: get(uj.ok, "models", {}),
+    days: get(uj.ok, "days", []),
+    models: get(uj.ok, "models", []),
+    recent_logs: get(uj.ok, "recent", []),
   };
 }
 
@@ -692,7 +762,7 @@ export func balances() {
       probe_at: get(p, "probe_at", ""),
     });
   }
-  return stringify({ providers: out });
+  return stringify({ balances: out, providers: out });
 }
 
 // /v1/* 的 key 鉴权：客户端提供的 key 必须在 config.keys 里且 enabled。
@@ -720,7 +790,21 @@ export func memory_list() { return stringify({ entries: [] }); }
 export func cost_warnings() { return stringify({ warnings: [], count: 0 }); }
 
 // GET /api/models/recommendations —— 场景推荐依赖 tsm-hub 的 appScenarios 静态表
-export func model_recommendations() { return stringify([]); }
+export func model_recommendations() {
+  let ms = models_list();
+  let mj = try(() => json(str(ms)));
+  let models = [];
+  if (mj.err == null) { models = get(mj.ok, "models", []); }
+  let free_count = 0;
+  for (m in models) { if (bool(get(m, "free", false))) { free_count = free_count + 1; } }
+  return stringify({
+    scenarios: [
+      { name: "通用对话", description: "默认路由（auto）", models: models },
+      { name: "代码与推理", description: "按路由表选择代码/推理模型", models: models },
+    ],
+    total_models: len(models), free_models: free_count, scenario_num: 2,
+  });
+}
 
 // GET /api/skills/:name —— 直接读 skills_dir/<name>/SKILL.md
 export func skill_detail(name) {
