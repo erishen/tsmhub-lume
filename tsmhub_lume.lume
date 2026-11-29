@@ -206,6 +206,7 @@ post "/api/providers/probe", (req) => {
 post "/api/providers", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("providers")) { return admin.set_provider(body_of(req)); }
   return api.proxy("POST", "/api/admin/providers" + qs(req), body_of(req));
 };
 
@@ -213,6 +214,7 @@ delete "/api/providers/:id", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
+  if (admin.is_local("providers")) { return admin.del_provider(id); }
   return api.proxy("DELETE", "/api/admin/providers/" + id + qs(req), null);
 };
 
@@ -254,6 +256,7 @@ post "/api/keys/:id/toggle", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
+  if (admin.is_local("keys")) { return admin.toggle_key(id); }
   return api.proxy("POST", "/api/admin/keys/" + id + "/toggle" + qs(req), body_of(req));
 };
 
@@ -383,6 +386,7 @@ patch "/api/keys/:id", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
+  if (admin.is_local("keys")) { return admin.patch_key(id, body_of(req)); }
   return api.proxy("PATCH", "/api/admin/keys/" + id + qs(req), body_of(req));
 };
 
@@ -410,6 +414,7 @@ get "/api/memory", (req) => {
 delete "/api/memory", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("memory")) { return admin.clear_memory(); }
   return api.proxy("DELETE", "/api/admin/memory" + qs(req), null);
 };
 
@@ -471,6 +476,7 @@ get "/api/settings", (req) => {
 post "/api/settings", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("settings")) { return admin.patch_settings(body_of(req)); }
   return api.proxy("POST", "/api/admin/settings" + qs(req), body_of(req));
 };
 

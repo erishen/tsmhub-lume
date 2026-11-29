@@ -406,4 +406,66 @@ export func patch_settings(body) {
   return { status: 200, ok: true };
 }
 
+// POST /api/providers —— upsert provider（保留 env: 引用）
+export func set_provider(body) {
+  let j = try(() => json(str(body)));
+  if (j.err != null) { return { status: 400, error: "invalid json" }; }
+  let c = config_obj(); let ps = get(c, "providers", []);
+  let id = str(get(j.ok, "id", "")); if (len(id) == 0) { id = str(get(j.ok, "name", "")); }
+  let found = false;
+  for (i in range(len(ps))) {
+    if (str(get(ps[i], "id", "")) == id) {
+      for (k in keys(j.ok)) { put(ps[i], k, get(j.ok, k, null)); }
+      found = true; break;
+    }
+  }
+  if (!found) { push(ps, j.ok); }
+  put(c, "providers", ps); save_config(c);
+  audit_write("upsert", "provider", id, "");
+  return { status: 200, ok: true, id: id };
+}
+
+// DELETE /api/providers/:id —— 同时清理 routes[].targets
+export func del_provider(id) {
+  let c = config_obj();
+  let ps = get(c, "providers", []); let pout = [];
+  for (p in ps) { if (str(get(p, "id", "")) != str(id)) { push(pout, p); } }
+  put(c, "providers", pout);
+  let rs = get(c, "routes", []);
+  for (r in rs) {
+    let ts = get(r, "targets", []); let tout = [];
+    for (t in ts) { if (str(get(t, "provider_id", "")) != str(id)) { push(tout, t); } }
+    put(r, "targets", tout);
+  }
+  put(c, "routes", rs); save_config(c);
+  audit_write("delete", "provider", str(id), "");
+  return { status: 200, ok: true };
+}
+
+// DELETE /api/memory —— 清空 memory 表
+export func clear_memory() {
+  sql_write(AD + "/memory.db", "delete from memory");
+  audit_write("clear", "memory", "", "");
+  return { status: 200, ok: true };
+}
+
+// PATCH /api/keys/:id —— 更新 key 字段
+export func patch_key(id, body) {
+  let j = try(() => json(str(body)));
+  if (j.err != null) { return { status: 400, error: "invalid json" }; }
+  let c = config_obj(); let ks = get(c, "keys", []);
+  for (k in ks) {
+    if (str(get(k, "id", "")) == str(id)) {
+      for (f in keys(j.ok)) {
+        if (f == "hash" or f == "id") { continue; }
+        put(k, f, get(j.ok, f, null));
+      }
+      break;
+    }
+  }
+  put(c, "keys", ks); save_config(c);
+  audit_write("update", "key", str(id), "");
+  return { status: 200, ok: true };
+}
+
 export func is_local(name) { return local_on(name); }
