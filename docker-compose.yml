@@ -33,13 +33,12 @@ services:
       SANDBOX_CPUS: "1"
       SANDBOX_MAX_OUTPUT_KB: "100"
     networks:
-      tsm-hub_default:
-        aliases:
-          - tsm-hub
+      - tsm-hub_default
 
   tsmhub-lume:
     build:
       context: .
+      dockerfile: Dockerfile.clean
       args:
         # 由 Makefile 从 lume.version 导出并传给 Dockerfile 做 tarball 二次校验。
         # 单独 docker compose build 时需自己传 LUME_SHA256（见 lume.version）。
@@ -61,14 +60,14 @@ services:
       # 沙箱外部 MCP 服务；留空 = 不注册本地 execute_code（回落 tsm-hub 代理）
       SANDBOX_MCP_URL: ${SANDBOX_MCP_URL:-http://mcp-sandbox:8000}
       # 主路径灰度：off(默认) | fastpath(仅规则命中走 Lume) | canary | on
-      LUME_SELF_ROUTE: ${LUME_SELF_ROUTE:-off}
+      LUME_SELF_ROUTE: ${LUME_SELF_ROUTE:-on}
       LUME_SELF_ROUTE_KEYS: ${LUME_SELF_ROUTE_KEYS:-}
       LUME_SELF_ROUTE_PCT: ${LUME_SELF_ROUTE_PCT:-0}
       # 流式自路由：off(默认) | on；LUME_STREAM_KEYS 可限定白名单 key（逗号分隔前缀）
-      LUME_STREAM_ROUTE: ${LUME_STREAM_ROUTE:-off}
+      LUME_STREAM_ROUTE: ${LUME_STREAM_ROUTE:-on}
       LUME_STREAM_KEYS: ${LUME_STREAM_KEYS:-}
-      LUME_TOOLS_ROUTE: ${LUME_TOOLS_ROUTE:-off}
-      LUME_ADMIN_LOCAL: ${LUME_ADMIN_LOCAL:-off}
+      LUME_TOOLS_ROUTE: ${LUME_TOOLS_ROUTE:-on}
+      LUME_ADMIN_LOCAL: ${LUME_ADMIN_LOCAL:-on}
       FASTPATH_RULES_FILE: ${FASTPATH_RULES_FILE:-/app/.data/fastpath-rules.json}
       # canary/on 直连 provider 所需密钥（env: 引用，从 gitignored .env 注入）
       TSM_HUB_KEY_KIMI: ${TSM_HUB_KEY_KIMI:-}

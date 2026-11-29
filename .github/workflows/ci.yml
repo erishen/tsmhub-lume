@@ -84,10 +84,10 @@ jobs:
 
       - name: 起容器并冒烟 BFF 自身端点
         run: |
-          docker run -d --name tsmhub-lume-test -p 127.0.0.1:19070:9070 tsmhub-lume:test
+          docker run -d --name tsmhub-lume-test -p 127.0.0.1:19070:9070 -e LUME_ADMIN_LOCAL=on -e LUME_SELF_ROUTE=on tsmhub-lume:test
           sleep 3
           curl -fsS http://127.0.0.1:19070/api/meta >/dev/null && echo "✓ /api/meta"
           curl -fsS http://127.0.0.1:19070/api/health >/dev/null && echo "✓ /api/health"
-          curl -fsS http://127.0.0.1:19070/api/overview >/dev/null && echo "✓ /api/overview"
+          curl -fsS http://127.0.0.1:19070/api/overview | grep -q '"ok":true' && echo "✓ /api/overview"
           curl -fsS http://127.0.0.1:19070/ >/dev/null && echo "✓ /"
           docker rm -f tsmhub-lume-test >/dev/null

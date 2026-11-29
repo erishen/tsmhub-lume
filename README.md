@@ -56,7 +56,7 @@ vendor/lume-core/lib/     lume-core shared modules (committed, with a version st
 
 ## Quick start
 
-Prerequisites: tsm-hub already running locally (default `127.0.0.1:9070`), Node 18+, and a local lume checkout at `work/lume/` (the script fetches from the GitHub release when it is missing).
+Prerequisites: Node 18+ and a local lume checkout at `work/lume/`. tsm-hub is retired; this service owns port 9070 (host 19070) and the `tsm-hub` network alias.
 
 ```bash
 cd work/golang/tsmhub-lume
@@ -66,7 +66,7 @@ make vendor
 
 # 2) Start (automatically runs lume --check + tsc + esbuild bundling, then Lume in the foreground)
 TSM_ADMIN='<tsm-hub admin_token>' make dev
-#    → http://127.0.0.1:8097
+#    → http://127.0.0.1:19070
 ```
 
 You can also put the credential in a file (better for production — it won't appear in the process environment):
@@ -88,7 +88,7 @@ make typecheck   # tsc --noEmit
 make ui          # esbuild → www/app.js
 make smoke       # one read-only smoke pass against a running service (includes upstream endpoints by default; add --no-upstream)
 make logs-clean  # truncate logs/access.log (it grows during long runs; safe defaults: 0600 / no query strings)
-make stop        # stop the service on port 8097
+make stop        # stop the service on port 19070
 ```
 
 `make dev` now depends on `test`, so the full static gate (including frontend unit tests) runs before startup.
@@ -112,12 +112,12 @@ Neither job depends on an upstream tsm-hub, local images, or a sibling checkout 
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TSM_BASE` | `http://127.0.0.1:9070` | tsm-hub upstream address (loopback/private network; `http_*` uses explicit `allow_private`) |
+| `TSM_BASE` | `http://127.0.0.1:9070` | compatibility only; points at this service, no separate upstream |
 | `TSM_ADMIN` | empty | tsm-hub admin credential, used only inside the Lume process, injected as `X-Admin-Token` |
 | `TSM_ADMIN_FILE` | empty | read the credential from a file, takes precedence over `TSM_ADMIN`; trailing newline is trimmed |
 | `TSM_CLIENT_KEY` | empty | optional `sk-tr-…` client key for the Playground page; when empty the page shows a hint |
 | `TSM_WRITE_GATE` | `off` | write gate: `off` / `execute` / `approve` |
-| `LUME_BIND` / `LUME_PORT` | `127.0.0.1` / `8097` | listen address |
+| `LUME_BIND` / `LUME_PORT` | `0.0.0.0` / `9070` | listen address (host publishes 19070) |
 | `HTPASSWD_FILE` | empty | after `make auth` generates accounts, set to `/app/.data/htpasswd` (Docker) / `.data/htpasswd` (local); required for external exposure |
 | `LLM_API_URL` / `LLM_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` | see below | model upstream settings for the lume agent (`/react/api/chat`), see the "lume agent" section |
 
@@ -127,7 +127,7 @@ All endpoints are same-origin; the browser needs no token. When the upstream is 
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/health` | health check for this service + the upstream (`/healthz` and `/api/admin/health`) |
+| `GET /api/health` | local health check; returns `status:"ok"` for blackbox probe |
 | `GET /api/meta` | upstream address + write-gate policy |
 | `GET /api/overview` | first-paint aggregation: counts / today & cumulative usage / quota alerts / provider health / recent audit |
 | `GET /api/providers` | provider list |
@@ -138,7 +138,7 @@ All endpoints are same-origin; the browser needs no token. When the upstream is 
 | `GET /api/keys` / `POST /api/keys` / `DELETE /api/keys/:id` | key list / issue / delete |
 | `PATCH /api/keys/:id` | update a key (name/model/quota, execute) |
 | `POST /api/keys/:id/toggle` | enable/disable a key (execute) |
-| `GET /api/keys/:id/plaintext` | view key plaintext (approve; viewable once within 2 minutes of creation) |
+| `GET /api/keys/:id/plaintext` | always 404; plaintext is returned once at creation only (hash stored server-side) |
 | `GET /api/usage` | usage (`?days=`) |
 | `POST /api/usage/clear` | clear usage (approve) |
 | `GET /api/observability` | monitoring overview |
@@ -165,7 +165,7 @@ All endpoints are same-origin; the browser needs no token. When the upstream is 
 
 ## Token pass-through service (`/v1/*`)
 
-Lume also acts as tsm-hub's **LLM client entry point**: clients connect directly to Lume `/v1/*` with their own `sk-tr-` key, and Lume forwards the request verbatim to the upstream (key auth, smart routing, and proxying are all handled there).
+Lume is now the **LLM client entry point**: clients connect to `/v1/*` with their `sk-tr-` key and Lume performs key auth, smart routing and provider forwarding locally.
 
 ```
 LLM app/client  --X-Api-Key / Authorization: Bearer: sk-tr-…-->  Lume /v1/*  --pass-through-->  tsm-hub /v1/*
@@ -292,7 +292,7 @@ in `EDGE_DB` (key **prefix** only, never plaintext). Over-limit requests get `42
 
 > ⚠️ **SoD is exclusive**: `human_admin` does **not** have `execute` — a final approver does not bypass the flow and execute directly. So in `execute` mode, routine writes (change provider/key, invoke a tool, refresh) must use `agent_operator`, while irreversible writes (delete/clear/change settings) must use `human_admin`, switched via the role selector in the top bar. This is the correct split for **multi-role teams**; a single-admin console can stay `off` or use `approve` mode.
 
-Roles are placed into the `?role=` query parameter by the top-bar selector (Lume's `req` does not expose headers). This is a **flow gate**, not authentication — the real identity boundary is `HTPASSWD_FILE` or a reverse proxy.
+Management API is restricted to loopback plus `LUME_MGMT_ALLOWED_IPS`; roles are placed into the `?role=` query parameter by the top-bar selector (Lume's `req` does not expose headers). This is a **flow gate**, not authentication — the real identity boundary is `HTPASSWD_FILE` or a reverse proxy.
 
 **Basic Auth must be enabled before external exposure** (site-wide, including `/react/api/chat`):
 

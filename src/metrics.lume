@@ -3,11 +3,11 @@
 // ⚠️ 保持 `tsm_hub_*` 前缀 + 相同 label 集合，使现有 prometheus.rules.yml /
 // Grafana 面板零改动，Prometheus 只需把 job target 切到 tsm-hub:9070。
 //
-// 当前覆盖有数据的 family（约 1/3）：
+// 当前覆盖的 family：
 //   tsm_hub_upstream_healthy / requests_total / errors_total / latency_ms / half_open /
 //     consecutive_failures / cooldown_remaining_seconds / last_success_timestamp_seconds
 //   tsm_hub_usage_requests_total / tokens_total / cost_usd_total / errors_total
-// 未覆盖（需新埋点）：HTTP 状态/耗时/首字节、fastpath 命中、MCP/A2A/Go runtime gauge。
+// 另含 upstream_error_classes_total 与 http_first_byte_seconds_*（见 telemetry.lume）。
 //
 // 浮点格式化：Lume 无 printf；金额用整数微美元拼接，避免 %g 精度截断。
 
@@ -45,6 +45,22 @@ func num(v) {
   return 0;
 }
 
+// 由 config.providers[].models 反查 model → provider，供 Grafana 的 provider 过滤使用
+func provider_of(model) {
+  let root = env("TSM_HUB_DATA");
+  if (root == null or str(root) == "") { root = "/app/tsmhub-data"; }
+  let raw = read_file(str(root) + "/config.json");
+  if (raw == null) { return "other"; }
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return "other"; }
+  for (pv in get(j.ok, "providers", [])) {
+    for (m in get(pv, "models", [])) {
+      if (str(m) == str(model)) { return safe_label(get(pv, "id", "other")); }
+    }
+  }
+  return "other";
+}
+
 // 输出一行 Prometheus 样本（HELP/TYPE 由 section 统一写）
 func sample(name, labels, value) {
   let suffix = "";
@@ -71,6 +87,8 @@ export func render() {
   out = out + help_type("tsm_hub_upstream_latency_ms", "gauge", "Provider latency EWMA ms");
   out = out + help_type("tsm_hub_upstream_half_open", "gauge", "Provider half-open (1/0)");
   out = out + help_type("tsm_hub_upstream_consecutive_failures", "gauge", "Consecutive failures");
+  out = out + help_type("tsm_hub_upstream_cooldown_remaining_seconds", "gauge", "Cooldown seconds left");
+  out = out + help_type("tsm_hub_upstream_last_success_timestamp_seconds", "gauge", "Last success epoch");
   let ts = int(now());
   for (r in hrows) {
     let pid = str(get(r, "provider_id", ""));
@@ -102,15 +120,17 @@ export func render() {
   }
   out = out + help_type("tsm_hub_usage_requests_total", "counter", "Usage requests by model");
   out = out + help_type("tsm_hub_usage_tokens_total", "counter", "Total tokens by model");
-  out = out + help_type("tsm_hub_usage_cost_usd_total", "counter", "Cost USD by model (micro)");
+  out = out + help_type("tsm_hub_usage_cost_usd_total", "counter", "Estimated cost in USD by provider (cumulative)");
   for (r in urows) {
-    let lbl = "model=" + q(safe_label(get(r, "model", "")));
+    let md = safe_label(get(r, "model", ""));
+    let pv = provider_of(md);
+    let lbl = "model=" + q(md) + ",provider=" + q(pv);
     out = out + sample("tsm_hub_usage_requests_total", lbl, int(get(r, "n", 0)));
     out = out + sample("tsm_hub_usage_tokens_total", lbl, int(get(r, "tt", 0)));
-    // 微美元整数，避免浮点截断（面板若按美元读需 /1e6）
+    // tsm-hub 原版输出美元（6 位小数）；这里先算微美元再还原，避免浮点累积误差
     let micro = int(round(num(get(r, "cost", 0)) * 1000000));
-    // Grafana 面板读的是 _total（数值仍是微美元），旧代码误写成 _micro_total
-    out = out + sample("tsm_hub_usage_cost_usd_total", lbl, micro);
+    let usd = float(micro) / 1000000.0;
+    out = out + sample("tsm_hub_usage_cost_usd_total", lbl, usd);
   }
 
   // ---- 上游失败类别（对齐 tsm-hub upstream_error_classes_total）----

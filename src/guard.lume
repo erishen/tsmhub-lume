@@ -49,7 +49,7 @@ func role_from(req) {
 export func mgmt_allowed(req) {
   let addr = str(get(req, "remote_addr", ""));
   if (addr == "127.0.0.1" or addr == "::1") { return true; }
-  if (substr(addr, 0, 8) == "::ffff:") { addr = substr(addr, 7, len(addr) - 7); }
+  if (substr(addr, 0, 7) == "::ffff:") { addr = substr(addr, 7, len(addr) - 7); }
   if (substr(addr, 0, 8) == "127.0.0.") { return true; }
   // Docker 发布端口时宿主机请求显示为网桥网关 IP；由 .env 显式列入。
   let extra = env("LUME_MGMT_ALLOWED_IPS");

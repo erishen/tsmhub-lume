@@ -3,7 +3,7 @@
 #
 # 用法:
 #   bash scripts/smoke.sh [BASE] [--no-upstream]
-#     BASE          默认 http://127.0.0.1:8097
+#     BASE          默认 http://127.0.0.1:19070
 #     --no-upstream 跳过依赖上游 tsm-hub 的端点（自包含冒烟用，不要求上游在线）
 #
 # 说明: /api/health、/api/meta、/api/overview 是 BFF 自身端点，上游掉线时
@@ -12,7 +12,7 @@
 # --no-upstream 时跳过。
 set -uo pipefail
 
-BASE="${1:-http://127.0.0.1:8097}"
+BASE="${1:-http://127.0.0.1:19070}"
 NO_UPSTREAM=0
 [ "${2:-}" = "--no-upstream" ] && NO_UPSTREAM=1
 
@@ -48,7 +48,7 @@ if [ "$NO_UPSTREAM" = "0" ]; then
   check /api/usage
 
   # token 转发服务：/v1/* 无 Key → 上游 401（Key 鉴权在上游，Lume 只透传）。
-  check /v1/models 401
+  check /v1/models 200   # 本地模型目录，不再转发上游
 fi
 
 exit "$fail"

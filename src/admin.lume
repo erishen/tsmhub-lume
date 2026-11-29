@@ -7,6 +7,7 @@
 
 import "router.lume" as router;
 import "routes_data.lume" as data;
+import "tools_local.lume" as tools_local;
 
 let AD = "/app/tsmhub-data";
 
@@ -592,10 +593,13 @@ export func invoke_tool(body) {
   if (name == "echo") { result = str(get(args, "text", "")); }
   else if (name == "get_time") { result = strftime("%Y-%m-%d %H:%M:%S", now() + 8 * 3600); }
   else if (name == "calc") {
-    // 复用 fastpath 的 calc（通过 tools_local）
-    result = str(get(args, "expression", ""));
+    result = str(tools_local.calc(str(get(args, "expression", ""))));
   }
-  else if (name == "query_exchange_rate") { result = "rate service unavailable"; }
+  else if (name == "query_exchange_rate") {
+    result = str(tools_local.query_exchange_rate(
+      str(get(args, "from", get(args, "base", "USD"))),
+      str(get(args, "to", get(args, "quote", "CNY")))));
+  }
   else if (name == "execute_code") { result = "use agent chat to invoke execute_code"; }
   else { result = "error: unknown tool " + name; }
   return { status: 200, result: result };
@@ -628,7 +632,7 @@ func llm_complete(prompt, max_tokens) {
 // POST /api/fastpath/generate —— LLM 生成 fastpath 规则（数据规则，不是 JS）
 export func fastpath_generate(body) {
   let j = try(() => json(str(body)));
-  let hint = str(get(j.ok, "hint", ""));
+  let hint = str(get(j.ok, "hint", get(j.ok, "query", "")));
   let prompt = "为以下问答场景生成一条 fastpath 规则 JSON（仅输出 JSON，不要解释）：" +
     "{\"rules\":[{\"id\":\"...\",\"match\":\"exact|contains|prefix|regex\",\"triggers\":[\"...\"],\"answer\":\"...\"}]}" +
     "\n场景：" + hint;
@@ -651,7 +655,7 @@ export func fastpath_generate(body) {
 // POST /api/external-mcps/suggest —— LLM 建议
 export func external_mcps_suggest(body) {
   let j = try(() => json(str(body)));
-  let hint = str(get(j.ok, "hint", ""));
+  let hint = str(get(j.ok, "hint", get(j.ok, "query", "")));
   let out = llm_complete("推荐适合以下场景的 MCP server（仅输出文本）：" + hint, 256);
   return { status: 200, ok: true, suggestion: out };
 }

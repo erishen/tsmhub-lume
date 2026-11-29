@@ -97,6 +97,28 @@ func openai_envelope(ob, content, finish, usage, method) {
   };
 }
 
+// fastpath 命中：流式请求必须返回 SSE，否则 OpenAI 客户端解析失败。
+func fastpath_reply(ob, fp) {
+  let content = str(get(fp, "content", ""));
+  let method = str(get(fp, "method", "fastpath"));
+  if (bool(get(ob, "stream", false))) {
+    let id = "fastpath-" + str(now());
+    let model = str(get(ob, "model", ""));
+    let first = { id: id, object: "chat.completion.chunk", model: model,
+      choices: [{ index: 0, delta: { role: "assistant", content: content },
+                  finish_reason: null }] };
+    let last = { id: id, object: "chat.completion.chunk", model: model,
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }] };
+    return { status: 200, type: "text/event-stream",
+      body: "data: " + stringify(first) + "\n\n" +
+            "data: " + stringify(last) + "\n\n" +
+            "data: [DONE]\n\n" };
+  }
+  let resp = openai_envelope(ob, content, get(fp, "finish_reason", "stop"),
+    { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, method);
+  return { status: 200, type: "application/json", body: stringify(resp) };
+}
+
 func try_self_route(mode, key_prefix, body, st) {
   if (body == null) { return null; }
   let pj = try(() => json(str(body)));
@@ -106,10 +128,7 @@ func try_self_route(mode, key_prefix, body, st) {
   // ① fastpath 优先（两档都先试）：内置规则 + LLM 数据规则
   let fp = fastpath.reply(ob);
   if (fp != null and mode == "fastpath") {
-    let resp = openai_envelope(ob, get(fp, "content", ""), get(fp, "finish_reason", "stop"),
-                               { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-                               str(get(fp, "method", "fastpath")));
-    return { status: 200, type: "application/json", body: stringify(resp) };
+    return fastpath_reply(ob, fp);
   }
 
   // ② canary/on：自路由到 provider（非流式 failover）
@@ -119,10 +138,7 @@ func try_self_route(mode, key_prefix, body, st) {
 
   // fastpath 命中也直接用（canary/on 档同样享受 fastpath）
   if (fp != null) {
-    let resp = openai_envelope(ob, get(fp, "content", ""), get(fp, "finish_reason", "stop"),
-                               { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-                               str(get(fp, "method", "fastpath")));
-    return { status: 200, type: "application/json", body: stringify(resp) };
+    return fastpath_reply(ob, fp);
   }
 
   // 流式：用 proxy_stream 直连选中的 provider（单候选，不做中途 failover——
@@ -385,40 +401,25 @@ export func client_stream(method, req) {
                body: stringify({ error: "quota_exhausted", type: "quota_exhausted" }) };
     }
   }
-  // ── 主路径灰度切换（默认 off = 全转发 tsm-hub，零行为变化）──
-  //   LUME_SELF_ROUTE=off|fastpath|canary|on
-  //   fastpath: 仅 fastpath.reply 命中时由 Lume 直接回答（数据规则生效）
-  //   canary:   非流式 + 无 tools + (key 白名单 或 hash%100 < pct) → Lume 自路由
-  //   on:       所有非流式且无 tools 请求 → Lume 自路由
-  // 失败一律回落 tsm-hub（proxy_stream），保证不因切流丢请求。
+  // tsm-hub 已删除：所有 /v1/* 必须本地处理，绝不能回落到 base()（指向自身）。
+  // 历史灰度开关保留兼容：off/fastpath/canary 未命中时再按 on 全量自路由一次。
   let mode = env("LUME_SELF_ROUTE");
-  if (method == "POST" and mode != null and
-      (str(mode) == "fastpath" or str(mode) == "canary" or str(mode) == "on")) {
-    let self_ans = try_self_route(str(mode), str(get(st, "key_prefix", "")), b, st);
-    if (self_ans != null) { return self_ans; }   // 命中自路由：直接返回，不走 tsm-hub
-    // tsm-hub 已删除：不能再回落到 base()（现在指向自身，会自代理）。
-    // on 模式下所有请求都应被自路由接管，到这里说明全部 provider 候选失败。
-    if (str(mode) == "on") {
-      return { status: 502, type: "application/json",
-        body: stringify({ error: "all providers failed", error_type: "upstream_exhausted" }) };
+  if (method == "POST") {
+    let m = "on";
+    if (mode != null and (str(mode) == "fastpath" or str(mode) == "canary" or str(mode) == "on")) {
+      m = str(mode);
     }
+    let self_ans = try_self_route(m, str(get(st, "key_prefix", "")), b, st);
+    if (self_ans == null and m != "on") {
+      self_ans = try_self_route("on", str(get(st, "key_prefix", "")), b, st);
+    }
+    if (self_ans != null) { return self_ans; }
+    return { status: 502, type: "application/json",
+      body: stringify({ error: "all providers failed", error_type: "upstream_exhausted" }) };
   }
-
-  // 影子比对（默认关闭）：只在 SHADOW_PROTOCOL/SHADOW_UPSTREAM 都设置时，
-  // 同步发一份适配后的影子请求；主响应仍完全由 tsm-hub 决定。
-  if (method == "POST" and shadow.enabled()) { shadow.prepare(req, st); }
-  let m = {
-    url: base() + path, method: method, timeout: 300, allow_private: true,
-    on_chunk: func(chunk) {
-      edge.observe_chunk(st, chunk);
-      billing.observe_chunk(st, chunk);
-      shadow.compare(st);
-      return chunk;  // 主响应一个字节都不改
-    },
-  };
-  put(m, "headers", add_internal_auth({ "Accept": "application/json", "Authorization": "Bearer " + auth }));
-  if (b != null) { put(m, "body", str(b)); }
-  return { proxy_stream: m };
+  // GET /v1/*（除精确路由外）没有上游可转发
+  return { status: 404, type: "application/json",
+    body: stringify({ error: "not_found", error_type: "upstream_retired" }) };
 }
 
 // 管理端透传：保留上游状态码与 JSON 正文；连不上统一 502，前端读 error 字段。
