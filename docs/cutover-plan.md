@@ -397,10 +397,18 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 - **文件与权限**：`config.json` 临时文件写后清空；`.env`/audit.db/memory.db 等
   收紧到 0600；git 身份改由 gitignored `.env` 注入；文档示例 key 占位化。
 
-待用户决策（未改，避免破坏现有登录/自动化）：
+已完成的三项加固：
 
-1. 管理面目前没有 HTTP 认证，`TSM_WRITE_GATE` 默认 `off`，角色来自前端 `?role=`。
-   容器只发布 `127.0.0.1`，但同网络容器可达。要满足严格合规需启用
-   `HTPASSWD_FILE` 并把闸门设为 `execute`/`approve`——会改变前端登录与自动化调用方式。
-2. Grafana 数据卷沿用 `admin/admin`，建议用 `grafana cli admin reset-admin-password` 重置。
-3. `WORKSPACE` 整棵工作区以 `:rw` 挂进 mcp-fs/mcp-git；如需最小权限应收窄子目录。
+1. **管理面来源限制**：不启用全站 `HTPASSWD_FILE`（会让所有 `/v1/*` LLM 调用方
+   必须带 Basic Auth）。改为 `guard.mgmt_allowed(req)` 只允许回环地址 +
+   `.env` 的 `LUME_MGMT_ALLOWED_IPS`（Docker 发布端口显示为网桥网关）。
+   `/api/health`、`/api/meta`、`/api/edge/health` 例外，供监控探针使用；
+   `/v1/*`、`/peer/*`、`/lume/metrics` 不受限。验证：跨容器 `/api/keys` 403、
+   `/api/health` 200、跨容器 LLM 调用正常。写闸门仍为 `off`（本机单人场景），
+   若需真正的多级审批可再启用 `TSM_WRITE_GATE=execute/approve` + htpasswd。
+2. **Grafana 口令**：已用 `grafana cli admin reset-admin-password` 重置为强随机口令，
+   写入 gitignored `.env` 的 `GRAFANA_ADMIN_PASSWORD`；compose 去掉 `:-admin`
+   弱默认。验证新口令 200、旧 `admin` 401。（口令不在仓库，也不在本文档中。）
+3. **工作区挂载**：新增 `MCP_FS_ROOT`（默认等于 `WORKSPACE`），mcp-fs 的根目录
+   可独立收窄；当前仍指向整个工作区，因为 agent 的读写工具依赖该范围，
+   收窄会改变功能，需按实际任务目录再定。

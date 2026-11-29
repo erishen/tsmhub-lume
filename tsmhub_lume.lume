@@ -176,31 +176,37 @@ get "/api/meta", (req) => {
 };
 
 get "/api/overview", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   return api.overview();
 };
 
 // ---- Providers ----
 get "/api/providers", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("roviders")) { return { status: 200, type: "application/json", body: admin.providers() }; }
   return api.proxy("GET", "/api/admin/providers" + qs(req), null);
 };
 
 get "/api/balances", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("providers")) { return { status: 200, type: "application/json", body: admin.balances() }; }
   return api.proxy("GET", "/api/admin/providers/balances" + qs(req), null);
 };
 
 get "/api/models", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("models")) { return { status: 200, type: "application/json", body: admin.models() }; }
   return api.proxy("GET", "/api/admin/models/catalog" + qs(req), null);
 };
 
 get "/api/models/recommendations", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("models")) { return { status: 200, type: "application/json", body: admin.model_recommendations() }; }
   return api.proxy("GET", "/api/admin/models/recommendations" + qs(req), null);
 };
 
 post "/api/providers/probe", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("providers")) { return admin.probe_providers(); }
@@ -208,6 +214,7 @@ post "/api/providers/probe", (req) => {
 };
 
 post "/api/providers", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("providers")) { return admin.set_provider(body_of(req)); }
@@ -215,6 +222,7 @@ post "/api/providers", (req) => {
 };
 
 delete "/api/providers/:id", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
@@ -224,11 +232,13 @@ delete "/api/providers/:id", (req) => {
 
 // ---- 路由表 ----
 get "/api/routes", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("routes")) { return { status: 200, type: "application/json", body: admin.routes() }; }
   return api.proxy("GET", "/api/admin/routes" + qs(req), null);
 };
 
 post "/api/routes", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("routes")) { return admin.set_route(body_of(req)); }
@@ -236,6 +246,7 @@ post "/api/routes", (req) => {
 };
 
 delete "/api/routes/:model", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let model = seg(str(get(req.params, "model", "")));
@@ -245,11 +256,13 @@ delete "/api/routes/:model", (req) => {
 
 // ---- Keys ----
 get "/api/keys", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("keys")) { return { status: 200, type: "application/json", body: admin.keys_list() }; }
   return api.proxy("GET", "/api/admin/keys" + qs(req), null);
 };
 
 post "/api/keys", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("keys")) { return admin.create_key(body_of(req)); }
@@ -257,6 +270,7 @@ post "/api/keys", (req) => {
 };
 
 post "/api/keys/:id/toggle", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
@@ -265,6 +279,7 @@ post "/api/keys/:id/toggle", (req) => {
 };
 
 delete "/api/keys/:id", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
@@ -274,6 +289,7 @@ delete "/api/keys/:id", (req) => {
 
 // ---- 用量 / 监控 / 审计 ----
 get "/api/usage", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("usage")) {
     let qp = get(req, "query_params", {});
     return { status: 200, type: "application/json",
@@ -283,6 +299,7 @@ get "/api/usage", (req) => {
 };
 
 post "/api/usage/clear", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("usage")) { return admin.clear_usage(); }
@@ -290,11 +307,13 @@ post "/api/usage/clear", (req) => {
 };
 
 get "/api/observability", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("observability")) { return { status: 200, type: "application/json", body: stringify(admin.observability()) }; }
   return api.proxy("GET", "/api/admin/observability/overview" + qs(req), null);
 };
 
 get "/api/audit-logs", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("audit-logs")) {
     let qp = get(req, "query_params", {});
     return { status: 200, type: "application/json", body: admin.audit_logs(get(qp, "limit", 50)) };
@@ -303,48 +322,57 @@ get "/api/audit-logs", (req) => {
 };
 
 get "/api/cost-warnings", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("settings")) { return { status: 200, type: "application/json", body: admin.cost_warnings() }; }
   return api.proxy("GET", "/api/admin/cost-warnings" + qs(req), null);
 };
 
 // ---- 能力池 ----
 get "/api/tools", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("tools")) { return { status: 200, type: "application/json", body: admin.tools() }; }
   return api.proxy("GET", "/api/admin/tools" + qs(req), null);
 };
 
 get "/api/skills", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("skills")) { return { status: 200, type: "application/json", body: admin.skills() }; }
   return api.proxy("GET", "/api/admin/skills" + qs(req), null);
 };
 
 get "/api/mcps", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("mcps")) { return { status: 200, type: "application/json", body: admin.mcps() }; }
   return api.proxy("GET", "/api/admin/mcps" + qs(req), null);
 };
 
 get "/api/fastpath", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("fastpath")) { return { status: 200, type: "application/json", body: admin.fastpath() }; }
   return api.proxy("GET", "/api/admin/fastpath" + qs(req), null);
 };
 
 get "/api/a2a/overview", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("2a/overview")) { return { status: 200, type: "application/json", body: admin.a2a_overview() }; }
   return api.proxy("GET", "/api/admin/a2a/overview" + qs(req), null);
 };
 
 get "/api/sandbox/status", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("sandbox/status")) { return { status: 200, type: "application/json", body: admin.sandbox_status() }; }
   return api.proxy("GET", "/api/admin/sandbox/status" + qs(req), null);
 };
 
 get "/api/platforms", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("latforms")) { return { status: 200, type: "application/json", body: admin.platforms() }; }
   return api.proxy("GET", "/api/admin/upstream-platforms" + qs(req), null);
 };
 
 // ---- 能力池写操作（execute/approve 闸门）----
 post "/api/tools/invoke", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("tools")) { return admin.invoke_tool(body_of(req)); }
@@ -352,11 +380,13 @@ post "/api/tools/invoke", (req) => {
 };
 
 get "/api/a2a/tasks", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("2a/tasks")) { return { status: 200, type: "application/json", body: admin.a2a_tasks() }; }
   return api.proxy("GET", "/api/admin/a2a/tasks" + qs(req), null);
 };
 
 post "/api/fastpath/:name/promote", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
@@ -365,6 +395,7 @@ post "/api/fastpath/:name/promote", (req) => {
 };
 
 delete "/api/fastpath/:name", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
@@ -373,6 +404,7 @@ delete "/api/fastpath/:name", (req) => {
 };
 
 post "/api/mcps/:name", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
@@ -381,6 +413,7 @@ post "/api/mcps/:name", (req) => {
 };
 
 delete "/api/mcps/:name", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
@@ -389,6 +422,7 @@ delete "/api/mcps/:name", (req) => {
 };
 
 get "/api/keys/:id/plaintext", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
@@ -403,6 +437,7 @@ get "/api/keys/:id/plaintext", (req) => {
 };
 
 patch "/api/keys/:id", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
@@ -412,6 +447,7 @@ patch "/api/keys/:id", (req) => {
 
 // ---- 模型目录刷新 / 技能详情 / A2A 调用 / 内存 ----
 post "/api/models/refresh", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("models")) { return admin.probe_providers(); }
@@ -419,11 +455,13 @@ post "/api/models/refresh", (req) => {
 };
 
 get "/api/skills/:name", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("skills")) { return { status: 200, type: "application/json", body: admin.skill_detail(seg(str(get(req.params, "name", "")))) }; }
   return api.proxy("GET", "/api/admin/skills/" + seg(str(get(req.params, "name", ""))) + qs(req), null);
 };
 
 post "/api/a2a/invoke", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("a2a")) { return admin.a2a_invoke(body_of(req)); }
@@ -431,11 +469,13 @@ post "/api/a2a/invoke", (req) => {
 };
 
 get "/api/memory", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("memory")) { return { status: 200, type: "application/json", body: admin.memory_list() }; }
   return api.proxy("GET", "/api/admin/memory" + qs(req), null);
 };
 
 delete "/api/memory", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("memory")) { return admin.clear_memory(); }
@@ -444,11 +484,13 @@ delete "/api/memory", (req) => {
 
 // ---- 外部能力采纳（candidates/adopt/suggest/ignore）----
 get "/api/external-tools", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.external_tools() }; }
   return api.proxy("GET", "/api/admin/external-tools" + qs(req), null);
 };
 
 post "/api/external-tools/:name/adopt", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.noop_write("external tool adopt") }; }
@@ -456,6 +498,7 @@ post "/api/external-tools/:name/adopt", (req) => {
 };
 
 delete "/api/external-tools/:name", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.noop_write("external tool ignore") }; }
@@ -463,16 +506,19 @@ delete "/api/external-tools/:name", (req) => {
 };
 
 get "/api/external-skills/candidates", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.external_skill_candidates() }; }
   return api.proxy("GET", "/api/admin/external-skills/candidates" + qs(req), null);
 };
 
 get "/api/external-mcps/candidates", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("external-mcps")) { return { status: 200, type: "application/json", body: admin.external_mcp_candidates() }; }
   return api.proxy("GET", "/api/admin/external-mcps/candidates" + qs(req), null);
 };
 
 post "/api/external-mcps/suggest", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("external-mcps")) { return admin.external_mcps_suggest(body_of(req)); }
@@ -480,6 +526,7 @@ post "/api/external-mcps/suggest", (req) => {
 };
 
 post "/api/external-mcps/:server/adopt", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("external-mcps")) { return { status: 200, type: "application/json", body: admin.noop_write("external mcp adopt") }; }
@@ -487,6 +534,7 @@ post "/api/external-mcps/:server/adopt", (req) => {
 };
 
 delete "/api/external-mcps/:server", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("external-mcps")) { return { status: 200, type: "application/json", body: admin.noop_write("external mcp ignore") }; }
@@ -494,6 +542,7 @@ delete "/api/external-mcps/:server", (req) => {
 };
 
 post "/api/fastpath/generate", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("fastpath")) { return admin.fastpath_generate(body_of(req)); }
@@ -501,11 +550,13 @@ post "/api/fastpath/generate", (req) => {
 };
 
 get "/api/settings", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   if (admin.is_local("settings")) { return { status: 200, type: "application/json", body: admin.settings() }; }
   return api.proxy("GET", "/api/admin/settings" + qs(req), null);
 };
 
 post "/api/settings", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   if (admin.is_local("settings")) { return admin.patch_settings(body_of(req)); }
@@ -514,12 +565,14 @@ post "/api/settings", (req) => {
 
 // ---- 可选 Playground：经服务端注入 sk-tr- Key ----
 post "/api/chat", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   return api.chat(body_of(req));
 };
 
 // ---- Lume 侧计费 / 对账（只读查询）----
 // 默认免费+不限（LUME_* 未配置时）；计费在 on_chunk 尾部解析 usage 落独立账本。
 get "/api/edge/billing", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let qp = get(req, "query_params", {});
   return { status: 200, type: "application/json",
            body: stringify(billing.usage(get(qp, "days", 7))) };
@@ -571,12 +624,14 @@ get "/lume/metrics", (req) => {
 
 // ---- fastpath 规则管理（LLM 产出声明式规则，Lume 解释执行，无代码执行面）----
 get "/api/edge/fastpath/rules", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let raw = read_file(".data/fastpath-rules.json");
   if (raw == null or str(raw) == "") { raw = "{\"rules\":[]}"; }
   return { status: 200, type: "application/json", body: str(raw) };
 };
 
 post "/api/edge/fastpath/rules", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (!get(g, "allowed", false)) { return deny(g); }
   let body = str(get(req, "body", ""));
@@ -606,6 +661,7 @@ get "/api/edge/health", (req) => {
 // 只记录 /v1/* 流式响应里解析到的 usage，供与 tsm-hub 账单对账。
 // ⚠️ 这不是第二套计费系统：鉴权/计费权威仍在上游 tsm-hub。
 get "/api/edge/usage", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let qp = get(req, "query_params", {});
   return { status: 200, type: "application/json",
            body: stringify(edge.usage(get(qp, "days", 7))) };
@@ -613,6 +669,7 @@ get "/api/edge/usage", (req) => {
 
 // 影子比对结果（只读；默认无数据，需显式开启 SHADOW_PROTOCOL/SHADOW_UPSTREAM）
 get "/api/edge/shadow", (req) => {
+  if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   // 影子比对含 key 前缀与模型响应指纹，只对审批角色开放
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }

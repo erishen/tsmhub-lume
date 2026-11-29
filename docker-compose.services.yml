@@ -21,8 +21,8 @@ services:
     networks: [tsm-hub_default]
     volumes:
       - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
-      - ${WORKSPACE}:${WORKSPACE}:rw
-    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js ${WORKSPACE}"]
+      - ${MCP_FS_ROOT:-${WORKSPACE}}:${MCP_FS_ROOT:-${WORKSPACE}}:rw
+    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js ${MCP_FS_ROOT:-${WORKSPACE}}"]
     healthcheck:
       test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
       interval: 30s
@@ -177,7 +177,8 @@ services:
     networks: [tsm-hub_default]
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # 不允许弱默认口令；口令来自 gitignored .env（卷初始化后需 grafana cli 重置）
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_SERVER_ROOT_URL: "http://127.0.0.1:19091/"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tsm-hub.json
