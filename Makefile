@@ -10,9 +10,9 @@
 #   make run         只启动（假定 ui 已构建）
 #   make stop        停掉本端口上的服务
 #   make smoke       对运行中的服务做一次只读 HTTP 冒烟
-#   make docker      构建镜像并起容器（127.0.0.1:18108）
+#   make docker      构建镜像并起容器（127.0.0.1:19070）
 #
-# 上游 tsm-hub 默认 http://127.0.0.1:9070；管理口令用 TSM_ADMIN 环境变量传入
+# 网关接管原 tsm-hub 端口：容器内 9070 / 宿主 19070；管理口令用 TSM_ADMIN 环境变量传入
 # （不能叫 TOKEN —— Lume 的 env() 会屏蔽那类变量名）。
 
 SHELL := /bin/bash
@@ -92,11 +92,11 @@ stop:
 smoke:
 	@bash scripts/smoke.sh http://127.0.0.1:$(PORT)
 
-# 容器：http://127.0.0.1:18108；上游默认走 host.docker.internal:9070。
+# 容器：http://127.0.0.1:19070（容器内 9070，并挂 tsm-hub 网络 alias）。
 docker: $(LUME_LINUX_TGZ)
 	@bash scripts/guard_expose.sh docker
 	@docker compose up -d --build
-	@echo "▶ http://127.0.0.1:18108"
+	@echo "▶ http://127.0.0.1:19070"
 
 docker-logs:
 	@docker compose logs -f --tail=100
