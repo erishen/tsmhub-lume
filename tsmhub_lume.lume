@@ -209,7 +209,7 @@ post "/api/providers/probe", (req) => {
   if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
-  if (admin.is_local("providers")) { return admin.probe_providers(); }
+  if (admin.is_local("providers")) { return admin.probe_providers(body_of(req)); }
   return api.proxy("POST", "/api/admin/providers/probe" + qs(req), body_of(req));
 };
 
@@ -450,7 +450,7 @@ post "/api/models/refresh", (req) => {
   if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
-  if (admin.is_local("models")) { return admin.probe_providers(); }
+  if (admin.is_local("models")) { return admin.probe_providers(""); }
   return api.proxy("POST", "/api/admin/models/refresh" + qs(req), body_of(req));
 };
 

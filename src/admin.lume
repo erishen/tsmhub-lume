@@ -86,6 +86,7 @@ export func usage(days, limit) {
   // 列目录（Lume 有 files() 内建，返回文件名数组）
   let files = files(AD + "/usage");
   let cutoff = now() - n * 86400;
+  let cutoff_day = int(replace(strftime("%Y-%m-%d", cutoff), "-", ""));
   let by_day = {};
   let by_model = {};
   let by_key = {};
@@ -106,6 +107,8 @@ export func usage(days, limit) {
       let ct = int(get(d, "completion_tokens", 0));
       let cost = float(get(d, "cost_usd", 0));
       let day = substr(ts, 0, 10);
+      // 近 N 天过滤（前端 7/14/30/90 切换）
+      if (int(replace(day, "-", "")) < cutoff_day) { continue; }
       // 日聚合
       let dd = get(by_day, day, { requests: 0, tokens: 0, cost: 0.0 });
       put(dd, "requests", int(get(dd, "requests", 0)) + 1);
@@ -338,8 +341,14 @@ export func skills() {
 export func platforms() {
   let c = config_obj();
   let out = [];
-  for (p in get(c, "providers", [])) { push(out, str(get(p, "id", ""))); }
-  return stringify({ platforms: out });
+  for (p in get(c, "providers", [])) {
+    push(out, {
+      id: str(get(p, "id", "")), name: str(get(p, "name", "")),
+      base_url: str(get(p, "base_url", "")), enabled: bool(get(p, "enabled", false)),
+      models: get(p, "models", []),
+    });
+  }
+  return stringify({ platforms: out, total: len(out) });
 }
 
 // GET /api/tools —— 运行时工具目录无法本地等价（agent-httpd 已本地工具），返回空
@@ -402,9 +411,15 @@ export func set_route(body) {
   let model = str(get(j.ok, "model", ""));
   let found = false;
   for (i in range(len(rs))) {
-    if (str(get(rs[i], "model", "")) == model) { put(rs[i], "strategy", get(j.ok, "strategy", "failover")); put(rs[i], "targets", get(j.ok, "targets", [])); found = true; break; }
+    if (str(get(rs[i], "model", "")) == model) {
+      put(rs[i], "strategy", get(j.ok, "strategy", "failover"));
+      put(rs[i], "targets", get(j.ok, "targets", []));
+      put(rs[i], "remark", str(get(j.ok, "remark", get(rs[i], "remark", ""))));
+      found = true; break;
+    }
   }
-  if (!found) { push(rs, { model: model, strategy: str(get(j.ok, "strategy", "failover")), targets: get(j.ok, "targets", []) }); }
+  if (!found) { push(rs, { model: model, strategy: str(get(j.ok, "strategy", "failover")),
+    targets: get(j.ok, "targets", []), remark: str(get(j.ok, "remark", "")) }); }
   put(c, "routes", rs);
   save_config(c);
   audit_write("upsert", "route", model, "");
@@ -588,6 +603,12 @@ func str_index(s, ch) {
   return -1;
 }
 
+func host_root(url) {
+  let u = str(url);
+  if (len(u) > 0 and substr(u, len(u) - 1, 1) == "/") { return substr(u, 0, len(u) - 1); }
+  return u;
+}
+
 func probe_host_allowed(url) {
   let h = host_of(url);
   if (len(h) == 0) { return false; }
@@ -612,7 +633,34 @@ func probe_host_allowed(url) {
 
 // POST /api/providers/probe 或 /api/models/refresh —— 探测 provider 的 /v1/models
 // 返回 {statuses: {provider_id: "ok"|"error:..."}}
-export func probe_providers() {
+export func probe_providers(body) {
+  // Provider 页的「探测模型」会传临时 base_url / api_key（未保存的 provider）。
+  // 仍走同样的 host 白名单 + 非 IP 字面量校验，避免 SSRF。
+  let j = try(() => json(str(body)));
+  if (j.err == null) {
+    let adhoc = str(get(j.ok, "base_url", ""));
+    if (len(adhoc) > 0) {
+      if (!probe_host_allowed(adhoc)) {
+        return { status: 200, ok: false, statuses: { adhoc: "skipped: untrusted base_url" }, models: [], count: 0 };
+      }
+      let key = str(get(j.ok, "api_key", ""));
+      if (substr(key, 0, 4) == "env:") { key = str(env(substr(key, 4, len(key) - 4))); }
+      let hdrs = { Accept: "application/json" };
+      if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
+      let r = http_get(host_root(adhoc) + "/models", { headers: hdrs, timeout: 15, allow_private: true });
+      let code = int(get(r, "status", 0));
+      let models = [];
+      if (code >= 200 and code < 300) {
+        let mj = try(() => json(str(get(r, "body", ""))));
+        if (mj.err == null) {
+          for (m in get(mj.ok, "data", [])) { push(models, str(get(m, "id", ""))); }
+        }
+      }
+      let st = "http " + str(code);
+      if (code >= 200 and code < 300) { st = "ok"; }
+      return { status: 200, ok: true, statuses: { adhoc: st }, models: models, count: len(models) };
+    }
+  }
   let c = config_obj();
   let statuses = {};
   for (p in get(c, "providers", [])) {

@@ -9,7 +9,7 @@ export function RoutesPage({ role }: { role: string }) {
   const { data, error, loading, reload } = useLoad<any>(() => API.listRoutes())
   const act = useAction(role)
   const [form, setForm] = useState(false)
-  const [f, setF] = useState({ model: '', strategy: 'failover', targets: '', remark: '' })
+  const [f, setF] = useState({ model: '', strategy: 'failover', targets: '', target_model: '', remark: '' })
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF({ ...f, [k]: e.target.value })
 
@@ -27,6 +27,7 @@ export function RoutesPage({ role }: { role: string }) {
             strategy: f.strategy,
             targets: splitList(f.targets).map((id, i) => ({
               provider_id: id,
+              model: f.target_model,
               weight: 1,
               priority: i + 1,
             })),
@@ -62,6 +63,7 @@ export function RoutesPage({ role }: { role: string }) {
             </select>
           </label>
           <label>目标 Provider（逗号分隔）<input value={f.targets} onChange={set('targets')} placeholder="p1, p2" /></label>
+          <label>上游真实模型名<input value={f.target_model} onChange={set('target_model')} placeholder="qwen/qwen3.8-27b" required /></label>
           <label>备注<input value={f.remark} onChange={set('remark')} /></label>
           <button className="btn primary" disabled={act.busy} type="submit">保存</button>
         </form>
