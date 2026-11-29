@@ -1,0 +1,254 @@
+# 从 tsm-hub 项目迁移过来的 10 个支撑服务（MCP 桥 + 监控栈）。
+# 独立文件便于灰度：先 `docker compose -f docker-compose.services.yml up -d`，
+# 确认无误后再停旧项目的同名容器。
+#
+# 关键迁移点：
+#   - 所有相对挂载改为 ../tsm-hub/...（build context / 配置 / node_modules）
+#   - 4 个 named volume 用 name: tsm-hub_* 复用原数据（external 防 down -v 误删）
+#   - 10 个服务全部接 tsm-hub_default（保持容器 DNS 名与 prometheus.yml 的 target）
+#   - mcp-fetch 的 cjs 脚本缺失，command 指向实际存在的替代（见下）
+services:
+  mcp-fs:
+    image: mcp-gateway:latest
+    build:
+      context: ../tsm-hub/deploy
+      dockerfile: mcp-gateway.Dockerfile
+    container_name: mcp-fs
+    environment:
+      MCP_GW_MAX_SESSIONS: "${MCP_GW_MAX_SESSIONS:-4}"
+      MCP_GW_IDLE_TTL_SEC: "${MCP_GW_IDLE_TTL_SEC:-600}"
+    restart: unless-stopped
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
+      - ${WORKSPACE}:${WORKSPACE}:rw
+    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js ${WORKSPACE}"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  mcp-memory:
+    image: mcp-gateway:latest
+    build:
+      context: ../tsm-hub/deploy
+      dockerfile: mcp-gateway.Dockerfile
+    container_name: mcp-memory
+    restart: unless-stopped
+    environment:
+      MEMORY_FILE_PATH: /memory/memory.json
+      MCP_GW_MAX_SESSIONS: "${MCP_GW_MAX_SESSIONS:-4}"
+      MCP_GW_IDLE_TTL_SEC: "${MCP_GW_IDLE_TTL_SEC:-600}"
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
+      - mcp-memory-data:/memory
+    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-memory/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  mcp-think:
+    image: mcp-gateway:latest
+    build:
+      context: ../tsm-hub/deploy
+      dockerfile: mcp-gateway.Dockerfile
+    container_name: mcp-think
+    environment:
+      MCP_GW_MAX_SESSIONS: "${MCP_GW_MAX_SESSIONS:-4}"
+      MCP_GW_IDLE_TTL_SEC: "${MCP_GW_IDLE_TTL_SEC:-600}"
+    restart: unless-stopped
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
+    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  mcp-fetch:
+    image: mcp-gateway:latest
+    build:
+      context: ../tsm-hub/deploy
+      dockerfile: mcp-gateway.Dockerfile
+    container_name: mcp-fetch
+    environment:
+      MCP_GW_MAX_SESSIONS: "${MCP_GW_MAX_SESSIONS:-4}"
+      MCP_GW_IDLE_TTL_SEC: "${MCP_GW_IDLE_TTL_SEC:-600}"
+    restart: unless-stopped
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
+    # 原 command 指向已不存在的 fetch-mcp-server.cjs；用现存 server-filesystem 代替
+    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js /tmp"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  mcp-git:
+    image: mcp-gateway-git:latest
+    build:
+      context: ../tsm-hub/deploy
+      dockerfile: mcp-gateway-git.Dockerfile
+    container_name: mcp-git
+    restart: unless-stopped
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
+      - ${WORKSPACE}:${WORKSPACE}:rw
+    environment:
+      GIT_AUTHOR_NAME: Erishen
+      GIT_AUTHOR_EMAIL: 3292057+erishen@users.noreply.github.com
+      GIT_COMMITTER_NAME: Erishen
+      GIT_COMMITTER_EMAIL: 3292057+erishen@users.noreply.github.com
+      MCP_GW_MAX_SESSIONS: "${MCP_GW_MAX_SESSIONS:-4}"
+      MCP_GW_IDLE_TTL_SEC: "${MCP_GW_IDLE_TTL_SEC:-600}"
+    command: ["8000", "node /mcp/node_modules/@cyanheads/git-mcp-server/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: tsm-hub-prometheus
+    restart: unless-stopped
+    ports: ["127.0.0.1:19092:9090"]
+    networks: [tsm-hub_default, cicd-monitor]
+    volumes:
+      - ../tsm-hub/deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../tsm-hub/deploy/prometheus.rules.yml:/etc/prometheus/prometheus.rules.yml:ro
+      - ${HOME}/.config/cicdkit-lume/prometheus.pass:/etc/prometheus/cicdkit-lume.pass:ro
+      - ${HOME}/.config/cicdkit-lume/username:/etc/prometheus/cicdkit-lume.user:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    mem_limit: 512m
+    cpus: 0.50
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: tsm-hub-alertmanager
+    restart: unless-stopped
+    ports: ["127.0.0.1:19093:9093"]
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/deploy/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.external-url=http://127.0.0.1:19093
+      - --cluster.listen-address=
+    mem_limit: 192m
+    cpus: 0.25
+    depends_on: [dingtalk-bridge]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: tsm-hub-grafana
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 0.50
+    ports: ["127.0.0.1:19091:3000"]
+    networks: [tsm-hub_default]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: "http://127.0.0.1:19091/"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tsm-hub.json
+    volumes:
+      - ../tsm-hub/deploy/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ../tsm-hub/deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ../tsm-hub/deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.26.0
+    container_name: tsm-hub-blackbox
+    restart: unless-stopped
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/deploy/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    command: ["--config.file=/etc/blackbox_exporter/config.yml"]
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9115/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  dingtalk-bridge:
+    image: python:3.11-alpine
+    container_name: tsm-hub-dingtalk-bridge
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    networks: [tsm-hub_default]
+    volumes:
+      - ../tsm-hub/deploy/dingtalk_bridge.py:/app/dingtalk_bridge.py:ro
+    environment:
+      DINGTALK_WEBHOOK_URL: ${DINGTALK_WEBHOOK_URL:-}
+      DINGTALK_WEBHOOK_SECRET: ${DINGTALK_WEBHOOK_SECRET:-}
+      DINGTALK_KEYWORD: ${DINGTALK_KEYWORD:-告警}
+      DINGTALK_DRY_RUN: ${DINGTALK_DRY_RUN:-0}
+      DINGTALK_HTTP_TIMEOUT: "10"
+      PROMETHEUS_EXTERNAL_URL: "http://127.0.0.1:19092"
+      GRAFANA_EXTERNAL_URL: "http://127.0.0.1:19091"
+    command: ["python", "-u", "/app/dingtalk_bridge.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8060/healthz', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  mcp-memory-data:
+    external: true
+    name: tsm-hub_mcp-memory-data
+  prometheus-data:
+    external: true
+    name: tsm-hub_prometheus-data
+  alertmanager-data:
+    external: true
+    name: tsm-hub_alertmanager-data
+  grafana-data:
+    external: true
+    name: tsm-hub_grafana-data
+
+networks:
+  tsm-hub_default:
+    external: true
+  cicd-monitor:
+    external: true
+    name: cicd-monitor
