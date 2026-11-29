@@ -280,3 +280,11 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 | 双方 | tests / docs | 单测 + e2e + 文档 |
 
 **全部改动预计 7-9 个文件，比前几阶段小；风险集中在灰度策略而非代码量。**
+
+> **生产已全切**（`LUME_SELF_ROUTE=on`，2026-11-29）：所有非流式且无 tools 的
+> `/v1/chat/completions` 请求由 Lume 自路由直连 provider。验证：普通 key（此前回落）
+> 现在 `id=chatcmpl-<uuid>`、`model=Qwen/Qwen3.8-Flash-Next`、`tsm-hub delta=0`、
+> 账单落账。**流式与带 tools 请求仍转发 tsm-hub**（delta=1 each）——因为流式 failover
+> 未实现、工具执行面（MCP/沙箱/技能）部分仍在 tsm-hub，强切会丢能力。
+> 用户决策："先全切，有问题再处理 tsmhub-lume"。回滚：设 `LUME_SELF_ROUTE=off`
+> 并重建容器（秒级，无需重建镜像）。
