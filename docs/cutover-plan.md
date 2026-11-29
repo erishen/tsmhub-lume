@@ -74,7 +74,14 @@
 > **生产已启用第 1 档**（`LUME_SELF_ROUTE=fastpath`，提交 `0fbec60`）：
 > 验证 `hi` → `id=greeting-…`（Lume 生成，tsm-hub 无请求）、非命中 → `chatcmpl-…`（tsm-hub
 > 处理）、LLM 数据规则写入后真实请求 → `data-rule-…`（Lume 生成），测试规则已清空。
-> 下一档：`canary`（白名单/比例）→ `on`。流式/带 tools 仍全部转发 tsm-hub。
+> **生产已启用第 2 档**（`LUME_SELF_ROUTE=canary` + `LUME_SELF_ROUTE_KEYS` 白名单）：
+> - provider 密钥从 tsm-hub `.env` 同步到 tsmhub-lume `.env`（compose 显式注入，gitignored），
+>   否则直连会 401 全部回落；
+> - 白名单需用 **12 字符 key_prefix**（`substr(auth,0,12)`），写 14 字符会匹配失败；
+> - 验证：白名单 key + 非流式无 tools → Lume 直连 provider（`id=chatcmpl-<uuid>`、
+>   `model=Qwen/Qwen3.8-Flash-Next` 真实模型名、账单落 97 tokens），耗时 31s 含一次
+>   failover；非白名单 key 仍走 tsm-hub。流式/带 tools 仍全部转发 tsm-hub。
+> 下一档：`LUME_SELF_ROUTE_PCT` 比例放量 → `on`。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
 >     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。
