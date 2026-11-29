@@ -1,0 +1,153 @@
+// src/admin.lume — 管理面本地读取（直接读 tsm-hub 的 data 目录）
+//
+// ⚠️ 挂载：docker-compose 把宿主 $HUB_DATA 挂到 /app/tsmhub-data（只读起步）。
+// 配置文件：config.json / audit.db / usage/*.jsonl / memory.db / fastpath_* /
+// unavailable.json / a2a-tasks/ / skills。
+// 全部端点用 env LUME_ADMIN_LOCAL 开关控制（off=全代理，逗号分隔端点名=按端点切）。
+
+let AD = "/app/tsmhub-data";
+
+func local_on(name) {
+  let v = env("LUME_ADMIN_LOCAL");
+  if (v == null or str(v) == "") { return false; }
+  let s = str(v);
+  if (s == "on" or s == "all") { return true; }
+  for (n in split(s, ",")) { if (trim(str(n)) == name) { return true; } }
+  return false;
+}
+
+func admin_json(path) {
+  let raw = read_file(AD + path);
+  if (raw == null or len(str(raw)) == 0) { return null; }
+  let j = try(() => json(str(raw)));
+  if (j.err != null) { return null; }
+  return j.ok;
+}
+
+// 配置中的 providers/routes/keys/settings（原始 JSON 文本，保留精度）
+export func config_raw() {
+  let raw = read_file(AD + "/config.json");
+  if (raw == null) { return "{}"; }
+  return str(raw);
+}
+
+export func config_obj() {
+  let j = admin_json("/config.json");
+  if (j == null) { return {}; }
+  return j;
+}
+
+// GET /api/routes —— 直接读 config.routes[]（与 tsm-hub store.ListRoutes 同排序）
+export func routes() {
+  let c = config_obj();
+  let rs = get(c, "routes", []);
+  // tsm-hub ListRoutes 按 model 升序：Lume 无字符串比较，用 map(model→route) + sort(keys)
+  let by_model = {};
+  let keys_out = [];
+  for (r in rs) {
+    let m = str(get(r, "model", ""));
+    put(by_model, m, r);
+    push(keys_out, m);
+  }
+  sort(keys_out);
+  let out = [];
+  for (m in keys_out) { push(out, get(by_model, m, {})); }
+  return stringify({ routes: out });
+}
+
+// GET /api/settings —— 直接读 config.settings（脱敏敏感字段）
+export func settings() {
+  let c = config_obj();
+  let s = get(c, "settings", {});
+  let out = {
+    listen: get(s, "listen", ""),
+    default_timeout_ms: get(s, "default_timeout_ms", 0),
+    max_body_bytes: get(s, "max_body_bytes", 0),
+    fail_threshold: get(s, "fail_threshold", 0),
+    cooldown_sec: get(s, "cooldown_sec", 0),
+    pricing: get(s, "pricing", {}),
+    smart: get(s, "smart", {}),
+    data_file: AD + "/config.json",
+    admin_token_set: len(str(get(s, "admin_token", ""))) > 0,
+  };
+  let ba = get(s, "billing_authority", "");
+  if (len(str(ba)) > 0) { put(out, "billing_authority", str(ba)); }
+  return stringify(out);   // 不回显 lume_internal_secret / admin_token
+}
+
+// GET /api/usage?days=N&limit=M —— 回放 usage/*.jsonl（对齐 tsm-hub admin_usage.go:11-46）
+export func usage(days, limit) {
+  let n = int(days); if (n <= 0 or n > 90) { n = 7; }
+  let lim = int(limit); if (lim <= 0 or lim > 500) { lim = 50; }
+  // 列目录（Lume 有 files() 内建，返回文件名数组）
+  let files = files(AD + "/usage");
+  let cutoff = now() - n * 86400;
+  let by_day = {};
+  let by_model = {};
+  let recent = [];
+  let total = 0;
+  for (f in files) {
+    let name = str(f);
+    if (!contains(name, ".jsonl")) { continue; }
+    let raw = read_file(AD + "/usage/" + name);
+    if (raw == null) { continue; }
+    for (ln in split(str(raw), "\n")) {
+      let l = trim(str(ln)); if (len(l) == 0) { continue; }
+      let j = try(() => json(l)); if (j.err != null) { continue; }
+      let d = j.ok;
+      let ts = str(get(d, "ts", ""));
+      let model = str(get(d, "model", ""));
+      let pt = int(get(d, "prompt_tokens", 0));
+      let ct = int(get(d, "completion_tokens", 0));
+      let cost = float(get(d, "cost_usd", 0));
+      let day = substr(ts, 0, 10);
+      // 日聚合
+      let dd = get(by_day, day, { requests: 0, tokens: 0, cost: 0.0 });
+      put(dd, "requests", int(get(dd, "requests", 0)) + 1);
+      put(dd, "tokens", int(get(dd, "tokens", 0)) + pt + ct);
+      put(dd, "cost", float(get(dd, "cost", 0)) + cost);
+      put(by_day, day, dd);
+      // 模型聚合
+      let mm = get(by_model, model, { requests: 0, tokens: 0, cost: 0.0 });
+      put(mm, "requests", int(get(mm, "requests", 0)) + 1);
+      put(mm, "tokens", int(get(mm, "tokens", 0)) + pt + ct);
+      put(mm, "cost", float(get(mm, "cost", 0)) + cost);
+      put(by_model, model, mm);
+      total = total + 1;
+      if (len(recent) < lim) { push(recent, d); }
+    }
+  }
+  return stringify({ days: by_day, models: by_model, recent: recent, total: total });
+}
+
+// GET /api/keys —— config.keys[]（与 tsm-hub handleListKeys 同字段，不含明文）
+export func keys() {
+  let c = config_obj();
+  let ks = get(c, "keys", []);
+  let out = [];
+  for (k in ks) {
+    push(out, {
+      id: get(k, "id", ""), name: get(k, "name", ""), prefix: get(k, "prefix", ""),
+      enabled: get(k, "enabled", false), models: get(k, "models", []),
+      quota: get(k, "quota", {}), created_at: get(k, "created_at", ""),
+      expires_at: get(k, "expires_at", ""),
+    });
+  }
+  return stringify({ keys: out });
+}
+
+// GET /api/audit-logs?limit=N —— SQLite audit.db（WAL 只读）
+export func audit_logs(limit) {
+  let n = int(limit); if (n <= 0 or n > 500) { n = 50; }
+  let rows = sql_query(AD + "/audit.db",
+    "select ts, action, object, object_id, operator, client_ip from audit_log order by id desc limit " + str(n));
+  return stringify({ logs: rows });
+}
+
+// GET /api/memory —— SQLite memory.db
+export func memory() {
+  let rows = sql_query(AD + "/memory.db", "select key, value, updated_at from memory order by updated_at desc");
+  return stringify({ memories: rows });
+}
+
+export func is_local(name) { return local_on(name); }

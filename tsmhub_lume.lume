@@ -55,6 +55,7 @@ import "src/billing.lume" as billing;
 import "src/health.lume" as health;
 import "src/router.lume" as router;
 import "src/metrics.lume" as metrics;
+import "src/admin.lume" as admin;
 // A2A peer 面（复用 lume-core 已随镜像 vendored 的 HMAC 验签实现）。
 // env: PEER_NAME / PEER_ROOT 或 PEER_SHARED / PEER_SKEW_SECS / PEER_REGISTRY
 // 未配置时 verify_* 天然 fail-closed（返回 401），零风险。
@@ -215,6 +216,7 @@ delete "/api/providers/:id", (req) => {
 
 // ---- 路由表 ----
 get "/api/routes", (req) => {
+  if (admin.is_local("routes")) { return { status: 200, type: "application/json", body: admin.routes() }; }
   return api.proxy("GET", "/api/admin/routes" + qs(req), null);
 };
 
@@ -233,6 +235,7 @@ delete "/api/routes/:model", (req) => {
 
 // ---- Keys ----
 get "/api/keys", (req) => {
+  if (admin.is_local("keys")) { return { status: 200, type: "application/json", body: admin.keys() }; }
   return api.proxy("GET", "/api/admin/keys" + qs(req), null);
 };
 
@@ -258,6 +261,11 @@ delete "/api/keys/:id", (req) => {
 
 // ---- 用量 / 监控 / 审计 ----
 get "/api/usage", (req) => {
+  if (admin.is_local("usage")) {
+    let qp = get(req, "query_params", {});
+    return { status: 200, type: "application/json",
+             body: admin.usage(get(qp, "days", 7), get(qp, "limit", 50)) };
+  }
   return api.proxy("GET", "/api/admin/usage" + qs(req), null);
 };
 
@@ -272,6 +280,10 @@ get "/api/observability", (req) => {
 };
 
 get "/api/audit-logs", (req) => {
+  if (admin.is_local("audit-logs")) {
+    let qp = get(req, "query_params", {});
+    return { status: 200, type: "application/json", body: admin.audit_logs(get(qp, "limit", 50)) };
+  }
   return api.proxy("GET", "/api/admin/audit-logs" + qs(req), null);
 };
 
@@ -438,6 +450,7 @@ post "/api/fastpath/generate", (req) => {
 };
 
 get "/api/settings", (req) => {
+  if (admin.is_local("settings")) { return { status: 200, type: "application/json", body: admin.settings() }; }
   return api.proxy("GET", "/api/admin/settings" + qs(req), null);
 };
 

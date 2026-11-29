@@ -58,6 +58,7 @@ services:
       LUME_STREAM_ROUTE: ${LUME_STREAM_ROUTE:-off}
       LUME_STREAM_KEYS: ${LUME_STREAM_KEYS:-}
       LUME_TOOLS_ROUTE: ${LUME_TOOLS_ROUTE:-off}
+      LUME_ADMIN_LOCAL: ${LUME_ADMIN_LOCAL:-off}
       FASTPATH_RULES_FILE: ${FASTPATH_RULES_FILE:-/app/.data/fastpath-rules.json}
       # canary/on 直连 provider 所需密钥（env: 引用，从 gitignored .env 注入）
       TSM_HUB_KEY_KIMI: ${TSM_HUB_KEY_KIMI:-}
@@ -105,6 +106,8 @@ services:
       # 可写：router 同步 MCP 目录缓存到 .data/mcp-servers-router.json；
       # admin.token 仍是 0600，仅容器用户可读。
       - ./.data:/app/.data
+      # 管理面本地化：只读挂载 tsm-hub 的数据目录（停 tsm-hub 后仍可读）
+      - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:ro
     networks:
       - tsm-hub_default
     restart: unless-stopped
