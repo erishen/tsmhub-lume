@@ -49,6 +49,16 @@ func self_route_selected(mode, key_prefix, ob) {
   if (want_stream) {
     let sm = env_or("LUME_STREAM_ROUTE", "off");
     if (sm != "on") { return false; }
+    // 可选白名单：LUME_STREAM_KEYS=前缀1,前缀2（为空=全部流式切）
+    let swl = env_or("LUME_STREAM_KEYS", "");
+    if (len(swl) > 0) {
+      let hit = false;
+      for (k in split(swl, ",")) {
+        let p = trim(str(k));
+        if (len(p) > 0 and substr(key_prefix, 0, len(p)) == p) { hit = true; break; }
+      }
+      if (!hit) { return false; }
+    }
   }
   if (mode == "on") { return true; }
 
