@@ -331,3 +331,13 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > 30s 观察期内 tsm-hub **零 chat 请求**。当前仅 agent 带 tools 请求（`/react/api/chat`）
 > 仍命中 tsm-hub（delta=2）——这是 tsm-hub 唯一剩余的聊天链路。
 > 回滚：设 `LUME_STREAM_KEYS=<白名单>` 或 `LUME_STREAM_ROUTE=off`。
+
+> **带 tools 链路已切**（2026-11-29，`8e7c8bf`/`e77eac8`，`LUME_TOOLS_ROUTE=on`）：
+> - `/v1/tools|mcps|skills` 精确路由返回空目录 → agent-httpd 不再从 tsm-hub 同步代理工具，
+>   只用 10 个本地 DSL tool（get_time/echo/calc/query_exchange_rate/execute_code + 5 tsm_*）
+> - 带 tools 的 LLM 调用也走 Lume 自路由（`to_request` 保留 tools 字段，
+>   provider 的 tool_calls 原样透传给 agent-httpd 执行本地工具）
+> - 生产验证：agent 请求 `tool get_time(...)`/`tool calc(...)` note 可见（本地执行），
+>   `tsm-hub chat delta=0` —— **所有聊天请求（流式/非流式/带tools）已完全不碰 tsm-hub**。
+> 回滚：`LUME_TOOLS_ROUTE=off` + 恢复 /v1/tools 代理路由。
+> **tsm-hub 当前仅剩管理面（BFF 代理）依赖**——停它只影响控制台，不影响 LLM 服务。
