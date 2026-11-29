@@ -18,6 +18,7 @@ import "edge.lume" as edge;
 import "shadow.lume" as shadow;
 import "billing.lume" as billing;
 import "fastpath.lume" as fastpath;
+import "admin.lume" as admin;
 import "router.lume" as router;
 import "routes_data.lume" as data;
 
@@ -491,6 +492,22 @@ func table_ok() {
 
 // 首屏聚合：一次取齐概览 / 成本告警 / Provider 健康 / 最近审计。
 export func overview() {
+  // 本地模式：首屏聚合直接读 tsm-hub data（config + JSONL + audit.db）
+  if (admin.is_local("overview")) {
+    let ov = admin.overview();
+    let au = try(() => json(admin.audit_logs(6)));
+    let logs = [];
+    if (au.err == null) { logs = get(au.ok, "logs", []); }
+    return {
+      ok: true, upstream: base(),
+      providers: int(get(ov, "providers", 0)), healthy: int(get(ov, "healthy", 0)),
+      routes: int(get(ov, "routes", 0)), keys: int(get(ov, "keys", 0)),
+      requests_total: int(get(get(ov, "today", {}), "requests", 0)),
+      today: get(ov, "today", {}), total: {}, warnings: [],
+      providers_health: [], recent_logs: logs,
+      errors: { overview: "", warnings: "", health: "", audit: "" },
+    };
+  }
   let ov = fetch_json("GET", "/api/admin/overview", null, false);
   let cw = fetch_json("GET", "/api/admin/cost-warnings", null, false);
   let hl = fetch_json("GET", "/api/admin/health", null, false);

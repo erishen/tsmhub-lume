@@ -150,4 +150,46 @@ export func memory() {
   return stringify({ memories: rows });
 }
 
+// 今日用量聚合（从 usage/*.jsonl 里当天文件）
+func today_stats() {
+  let day = substr(strftime("%Y-%m-%dT%H:%M:%SZ", now()), 0, 10);
+  let raw = read_file(AD + "/usage/" + day + ".jsonl");
+  if (raw == null) {
+    return { requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0,
+             cost_usd: 0, errors: 0, failovers: 0, latency_sum_ms: 0 };
+  }
+  let st = { requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0,
+             cost_usd: 0.0, errors: 0, failovers: 0, latency_sum_ms: 0 };
+  for (ln in split(str(raw), "\n")) {
+    let l = trim(str(ln)); if (len(l) == 0) { continue; }
+    let j = try(() => json(l)); if (j.err != null) { continue; }
+    let d = j.ok;
+    put(st, "requests", int(get(st, "requests", 0)) + 1);
+    put(st, "prompt_tokens", int(get(st, "prompt_tokens", 0)) + int(get(d, "prompt_tokens", 0)));
+    put(st, "completion_tokens", int(get(st, "completion_tokens", 0)) + int(get(d, "completion_tokens", 0)));
+    put(st, "total_tokens", int(get(st, "total_tokens", 0)) + int(get(d, "total_tokens", 0)));
+    put(st, "cost_usd", float(get(st, "cost_usd", 0)) + float(get(d, "cost_usd", 0)));
+    put(st, "latency_sum_ms", int(get(st, "latency_sum_ms", 0)) + int(get(d, "latency_ms", 0)));
+    if (int(get(d, "status", 200)) >= 400) { put(st, "errors", int(get(st, "errors", 0)) + 1); }
+  }
+  return st;
+}
+
+// GET /api/overview 的首屏聚合（本地版骨架）
+export func overview() {
+  let c = config_obj();
+  let provs = get(c, "providers", []);
+  let enabled = 0;
+  for (p in provs) { if (bool(get(p, "enabled", false))) { enabled = enabled + 1; } }
+  return {
+    ok: true,
+    providers: len(provs),
+    healthy: enabled,
+    routes: len(get(c, "routes", [])),
+    keys: len(get(c, "keys", [])),
+    today: today_stats(),
+    warnings: [],
+  };
+}
+
 export func is_local(name) { return local_on(name); }
