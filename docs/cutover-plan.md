@@ -352,3 +352,13 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > models/refresh、providers/probe）——前端定义了这些调用，用户点击时才触发。
 > 这些要么本地化（工作量大：涉及 LLM 生成/MCP 执行/外部探测），要么接受功能缺失。
 > 其余全部能力（聊天/agent/工具/管理 CRUD）已不依赖 tsm-hub。
+
+> **最后 3 个低频端点已本地化**（`8cb1b5e`，2026-11-29）：usage/clear（清空 JSONL）、
+> providers/probe、models/refresh（http_get 探测各 provider /v1/models）。
+> 验证：probe 返回 12 provider 状态、refresh 12 状态、tsm-hub 零请求。
+> ⚠️ 探测结果中部分 provider 返回 401/0——需与 tsm-hub 代理版对拍确认是否 env 密钥
+> 读取差异（Lume `env()` 对含 SECRET/TOKEN/API_KEY 的变量名屏蔽，但 TSM_HUB_KEY_*
+> 不含这些词，应可读）。
+> **剩余仍代理 tsm-hub 的 4 个低频端点**：fastpath/generate、tools/invoke、
+> a2a/invoke、external-mcps/suggest——涉及 LLM 生成 / MCP 执行 / A2A，本地等价
+> 需较大改动。若接受这 4 个功能缺失，tsm-hub 可停机。
