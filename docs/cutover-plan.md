@@ -315,3 +315,13 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > R1 只读 8 端点（routes/settings/audit-logs/usage/skills/memory/upstream-platforms）
 > 可零冲突本地化但需挂载 tsm-hub data + 权限调整；写 API 终局方案是 tsm-hub 暴露
 > 受 X-Lume-Internal 保护的内部 patch API（单写者），需改 tsm-hub 并重启（待批准）。
+
+> **流式自路由已灰度启用**（`14c8010`，2026-11-29）：`LUME_STREAM_ROUTE=on` +
+> `LUME_STREAM_KEYS` 白名单（12 字符 key 前缀，为空=全部流式切）。命中时
+> `proxy_stream` 直连 provider 单候选（不做中途 failover——tsm-hub 自身写头后也不重试），
+> on_chunk 照常观测/计费。生产验证：白名单 key 494 帧+[DONE]+真实模型名
+> `Qwen/Qwen3-8B`、tsm-hub delta=0（22s 含 failover）；非白名单仍走 tsm-hub。
+> 回滚：清空 `LUME_STREAM_KEYS` 或设 `LUME_STREAM_ROUTE=off`。
+> **向全量替换推进**：当前非流式全切 + 流式白名单切 + 带 tools/管理面仍依赖 tsm-hub。
+> 下一步：扩大 `LUME_STREAM_KEYS`（或清空=全部）→ 带 tools 只用本地 DSL tool
+> → 管理面本地化 → 停 tsm-hub。
