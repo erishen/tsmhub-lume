@@ -257,8 +257,27 @@ export func skills() {
   let dir = str(get(s, "skills_dir", ""));
   let out = [];
   if (len(dir) > 0) {
-    let fs = files(dir);
-    for (f in fs) { if (str(f) == "SKILL.md") { push(out, str(f)); } }
+    // files(dir, 1) 递归返回相对路径（"name/SKILL.md"）；单层 files() 只给目录名。
+    for (f in files(dir, 1)) {
+      let p = str(f);
+      if (contains(p, "SKILL.md")) {
+        let parts = split(p, "/");
+        let nm = str(parts[0]);
+        let raw = read_file(dir + "/" + p);
+        let desc = "";
+        if (raw != null) {
+          for (ln in split(str(raw), "\n")) {
+            let t = trim(str(ln));
+            if (contains(t, "description:")) { desc = trim(substr(t, len("description:"), len(t))); }
+          }
+        }
+        let scripts = files(dir + "/" + nm + "/scripts");
+        push(out, {
+          name: nm, description: desc, has_scripts: len(scripts) > 0,
+          scripts: [], has_refs: false, has_assets: false,
+        });
+      }
+    }
   }
   return stringify({ skills: out, dir: dir });
 }
@@ -613,6 +632,62 @@ export func balances() {
     });
   }
   return stringify({ providers: out });
+}
+
+// ---- tsm-hub 删除后的剩余低端点本地替代 ----
+// 这些端点的运行时数据来源（profile 调用统计、网关内存记忆、MCP 连接态）
+// 只存在于 tsm-hub 进程内；Lume 无等价状态，返回同形状的空值并记录能力缺口。
+
+// GET /api/memory —— Lume 无 remember/recall 工具，记忆条目恒为空
+export func memory_list() { return stringify({ entries: [] }); }
+
+// GET /api/cost-warnings —— Lume 的 billing 在 edge.db，未做 key 预算快照
+export func cost_warnings() { return stringify({ warnings: [], count: 0 }); }
+
+// GET /api/models/recommendations —— 场景推荐依赖 tsm-hub 的 appScenarios 静态表
+export func model_recommendations() { return stringify([]); }
+
+// GET /api/skills/:name —— 直接读 skills_dir/<name>/SKILL.md
+export func skill_detail(name) {
+  let s = get(config_obj(), "settings", {});
+  let dir = str(get(s, "skills_dir", ""));
+  if (len(dir) == 0) { return stringify({ error: "skills_dir 未配置" }); }
+  let raw = read_file(dir + "/" + str(name) + "/SKILL.md");
+  if (raw == null) { return stringify({ error: "skill not found" }); }
+  let text = str(raw);
+  let desc = "";
+  for (ln in split(text, "\n")) {
+    let t = trim(str(ln));
+    if (contains(t, "description:")) { desc = trim(substr(t, len("description:"), len(t))); }
+  }
+  return stringify({
+    name: str(name), description: desc, raw: text, body: text,
+    size: len(text), updated: "", scripts: [], has_scripts: false,
+    has_refs: false, has_assets: false,
+  });
+}
+
+// GET /api/external-skills/candidates —— 只返回已录入的 skill 类外部工具
+export func external_skill_candidates() {
+  let out = [];
+  for (t in get(config_obj(), "external_tools", [])) {
+    if (str(get(t, "kind", "")) == "skill") {
+      push(out, {
+        name: str(get(t, "name", "")), calls: 0, key_count: 0, adopted: true,
+        description: str(get(t, "description", "")), adopted_at: str(get(t, "adopted_at", "")),
+      });
+    }
+  }
+  return stringify({ candidates: out });
+}
+
+// GET /api/external-mcps/candidates —— MCP 调用统计来自 tsm-hub recorder，此处为空
+export func external_mcp_candidates() { return stringify({ candidates: [] }); }
+
+// 低频写端点（fastpath promote/delete、mcps connect/disconnect、
+// external-tools/mcps adopt/ignore）——本地无运行时效果，明确返回 note
+export func noop_write(kind) {
+  return stringify({ ok: true, note: "tsm-hub 已下线；" + str(kind) + " 在本地模式无运行时效果" });
 }
 
 export func is_local(name) { return local_on(name); }

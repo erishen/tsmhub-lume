@@ -117,6 +117,8 @@ services:
       - ./.data:/app/.data
       # 管理面本地化：只读挂载 tsm-hub 的数据目录（停 tsm-hub 后仍可读）
       - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:rw
+      # 技能库（config.settings.skills_dir=/skills/resolve-skills/skills），原挂在 tsm-hub
+      - ${TSM_HUB_SKILLS:-../tsm-hub/skills}:/skills:ro
     networks:
       tsm-hub_default:
         aliases:

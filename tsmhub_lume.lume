@@ -195,6 +195,7 @@ get "/api/models", (req) => {
 };
 
 get "/api/models/recommendations", (req) => {
+  if (admin.is_local("models")) { return { status: 200, type: "application/json", body: admin.model_recommendations() }; }
   return api.proxy("GET", "/api/admin/models/recommendations" + qs(req), null);
 };
 
@@ -266,6 +267,7 @@ delete "/api/keys/:id", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
+  if (admin.is_local("keys")) { return admin.del_key(id); }
   return api.proxy("DELETE", "/api/admin/keys/" + id + qs(req), null);
 };
 
@@ -300,6 +302,7 @@ get "/api/audit-logs", (req) => {
 };
 
 get "/api/cost-warnings", (req) => {
+  if (admin.is_local("settings")) { return { status: 200, type: "application/json", body: admin.cost_warnings() }; }
   return api.proxy("GET", "/api/admin/cost-warnings" + qs(req), null);
 };
 
@@ -356,6 +359,7 @@ post "/api/fastpath/:name/promote", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
+  if (admin.is_local("fastpath")) { return { status: 200, type: "application/json", body: admin.noop_write("fastpath promote") }; }
   return api.proxy("POST", "/api/admin/fastpath/" + name + "/promote" + qs(req), body_of(req));
 };
 
@@ -363,6 +367,7 @@ delete "/api/fastpath/:name", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
+  if (admin.is_local("fastpath")) { return { status: 200, type: "application/json", body: admin.noop_write("fastpath delete") }; }
   return api.proxy("DELETE", "/api/admin/fastpath/" + name + qs(req), null);
 };
 
@@ -370,6 +375,7 @@ post "/api/mcps/:name", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
+  if (admin.is_local("mcps")) { return { status: 200, type: "application/json", body: admin.noop_write("mcp connect") }; }
   return api.proxy("POST", "/api/admin/mcps/" + name + qs(req), body_of(req));
 };
 
@@ -377,6 +383,7 @@ delete "/api/mcps/:name", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let name = seg(str(get(req.params, "name", "")));
+  if (admin.is_local("mcps")) { return { status: 200, type: "application/json", body: admin.noop_write("mcp disconnect") }; }
   return api.proxy("DELETE", "/api/admin/mcps/" + name + qs(req), null);
 };
 
@@ -384,6 +391,7 @@ get "/api/keys/:id/plaintext", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
+  if (admin.is_local("keys")) { return { status: 404, type: "application/json", body: stringify({ ok: false, error: "明文 key 在本地模式不可用（tsm-hub 已下线）" }) }; }
   return api.proxy("GET", "/api/admin/keys/" + id + "/plaintext" + qs(req), null);
 };
 
@@ -404,6 +412,7 @@ post "/api/models/refresh", (req) => {
 };
 
 get "/api/skills/:name", (req) => {
+  if (admin.is_local("skills")) { return { status: 200, type: "application/json", body: admin.skill_detail(seg(str(get(req.params, "name", "")))) }; }
   return api.proxy("GET", "/api/admin/skills/" + seg(str(get(req.params, "name", ""))) + qs(req), null);
 };
 
@@ -415,6 +424,7 @@ post "/api/a2a/invoke", (req) => {
 };
 
 get "/api/memory", (req) => {
+  if (admin.is_local("memory")) { return { status: 200, type: "application/json", body: admin.memory_list() }; }
   return api.proxy("GET", "/api/admin/memory" + qs(req), null);
 };
 
@@ -434,20 +444,24 @@ get "/api/external-tools", (req) => {
 post "/api/external-tools/:name/adopt", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.noop_write("external tool adopt") }; }
   return api.proxy("POST", "/api/admin/external-tools/" + seg(str(get(req.params, "name", ""))) + "/adopt" + qs(req), body_of(req));
 };
 
 delete "/api/external-tools/:name", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.noop_write("external tool ignore") }; }
   return api.proxy("DELETE", "/api/admin/external-tools/" + seg(str(get(req.params, "name", ""))) + qs(req), null);
 };
 
 get "/api/external-skills/candidates", (req) => {
+  if (admin.is_local("external-tools")) { return { status: 200, type: "application/json", body: admin.external_skill_candidates() }; }
   return api.proxy("GET", "/api/admin/external-skills/candidates" + qs(req), null);
 };
 
 get "/api/external-mcps/candidates", (req) => {
+  if (admin.is_local("external-mcps")) { return { status: 200, type: "application/json", body: admin.external_mcp_candidates() }; }
   return api.proxy("GET", "/api/admin/external-mcps/candidates" + qs(req), null);
 };
 
@@ -461,12 +475,14 @@ post "/api/external-mcps/suggest", (req) => {
 post "/api/external-mcps/:server/adopt", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("external-mcps")) { return { status: 200, type: "application/json", body: admin.noop_write("external mcp adopt") }; }
   return api.proxy("POST", "/api/admin/external-mcps/" + seg(str(get(req.params, "server", ""))) + "/adopt" + qs(req), body_of(req));
 };
 
 delete "/api/external-mcps/:server", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("external-mcps")) { return { status: 200, type: "application/json", body: admin.noop_write("external mcp ignore") }; }
   return api.proxy("DELETE", "/api/admin/external-mcps/" + seg(str(get(req.params, "server", ""))) + qs(req), null);
 };
 
@@ -520,14 +536,14 @@ get "/peer/health", (req) => {
 get "/peer/tools", (req) => {
   let v = peer.verify_get(req);
   if (!bool(get(v, "ok", false))) { return peer_deny(v); }
-  // 复用管理面已代理的 tools 目录（经签名后的调用方才可达）
-  return api.proxy("GET", "/api/admin/tools" + qs(req), null);
+  // 本地工具目录（经签名后的调用方才可达）
+  return { status: 200, type: "application/json", body: admin.tools() };
 };
 
 post "/peer/invoke", (req) => {
   let v = peer.verify_post(req);   // body 原文参与签名，不重序列化
   if (!bool(get(v, "ok", false))) { return peer_deny(v); }
-  return api.proxy("POST", "/api/admin/tools/invoke", str(get(req, "body", "{}")));
+  return admin.invoke_tool(str(get(req, "body", "{}")));
 };
 
 post "/peer/relay", (req) => {
