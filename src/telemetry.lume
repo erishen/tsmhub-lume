@@ -1,0 +1,38 @@
+// src/telemetry.lume —— 补齐 tsm-hub 告警依赖的两类内存 counter
+//
+// 原 tsm-hub 的 upstream_error_classes_total 与 http_first_byte_seconds_* 是
+// 纯内存 counter（重启归零、不进快照），告警只用 increase()/rate()。
+// Lume 侧改用 edge.db 持久化，语义对齐：counter 累计值，重启不清零，
+// 但 increase()/rate() 依然可用且更稳（不会因重启丢失判断窗口）。
+
+let TELEM_DB = env("EDGE_DB");
+if (TELEM_DB == null or str(TELEM_DB) == "") { TELEM_DB = ".data/edge.db"; }
+
+export func init_db() {
+  // Lume sqlite 不自动建库：先写 0 字节文件引导
+  if (read_file(TELEM_DB) == null) { write_file(TELEM_DB, ""); }
+  sql_write(TELEM_DB, "create table if not exists lume_error_classes (" +
+    "ts real, provider text, error_class text)");
+  sql_write(TELEM_DB, "create table if not exists lume_first_byte (" +
+    "ts real, route text, seconds real)");
+}
+
+// 把 HTTP 状态码映射成 tsm-hub 同款失败类别（见 rules 的 class 标签）
+export func record_error_class(provider, code) {
+  let cls = "other";
+  let c = int(code);
+  if (c == 401 or c == 403) { cls = "auth"; }
+  else if (c == 402) { cls = "quota"; }
+  else if (c == 429) { cls = "rate_limit"; }
+  else if (c >= 500) { cls = "upstream_5xx"; }
+  else if (c <= 0) { cls = "network"; }
+  else if (c >= 400) { cls = "client_4xx"; }
+  sql_write(TELEM_DB, "insert into lume_error_classes values (?, ?, ?)",
+            [now(), str(provider), cls]);
+}
+
+// 流式响应首个非空 chunk 相对请求起始的耗时（秒）
+export func record_first_byte(rt, secs) {
+  sql_write(TELEM_DB, "insert into lume_first_byte values (?, ?, ?)",
+            [now(), str(rt), float(secs)]);
+}

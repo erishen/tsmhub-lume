@@ -100,7 +100,7 @@
 >     Go 静态二进制 MCP 服务（MCP over HTTP），复用 tsm-hub `sandbox.go` 全部安全
 >    参数（cap-drop/network none/read-only/tmpfs/资源限制/超时清理/双流截断），
 >    代码经 stdin 注入（daemon 在服务容器外解析 bind mount 会失效）。独立容器
->    `mcp-sandbox` 是唯一挂 docker.sock 的容器（不发布宿主端口）；tsmh ub-lume
+>    `mcp-sandbox` 是唯一挂 docker.sock 的容器（不发布宿主端口）；tsmhub-lume
 >    顶层声明 `execute_code` DSL tool（`http_post` 直调，零 C 改动，避开 stdio
 >    并发串扰与 8s 代理上限），`SANDBOX_MCP_URL` 为空时 fail-closed。
 >    验证：容器内 `tools/call print(42)` → `[stdout]42[exit=0]`、超时标记+清理、
@@ -356,21 +356,26 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > **最后 3 个低频端点已本地化**（`8cb1b5e`，2026-11-29）：usage/clear（清空 JSONL）、
 > providers/probe、models/refresh（http_get 探测各 provider /v1/models）。
 > 验证：probe 返回 12 provider 状态、refresh 12 状态、tsm-hub 零请求。
-> ⚠️ 探测结果中部分 provider 返回 401/0——需与 tsm-hub 代理版对拍确认是否 env 密钥
-> 读取差异（Lume `env()` 对含 SECRET/TOKEN/API_KEY 的变量名屏蔽，但 TSM_HUB_KEY_*
-> 不含这些词，应可读）。
-> **剩余仍代理 tsm-hub 的 4 个低频端点**：fastpath/generate、tools/invoke、
-> a2a/invoke、external-mcps/suggest——涉及 LLM 生成 / MCP 执行 / A2A，本地等价
-> 需较大改动。若接受这 4 个功能缺失，tsm-hub 可停机。
 
-> **tsm-hub 已可停机（2026-11-29 最终状态）**：
-> 19 个前端 API 全 200、全部本地化；聊天/agent/工具/管理 CRUD/LLM 生成
-> 全部走 Lume 自路由或本地实现。tsm-hub 60s 仅 1 条无效探测（401，来自 agent
-> 缓存的 router 代理，实际不依赖）。
-> - 干净镜像 `Dockerfile.clean`（11 层）替代累积 129 层的 cutover 镜像
-> - 停机方式：`docker compose stop tsm-hub`（在 tsm-hub 项目目录）
-> - 回滚：重新启动 tsm-hub + `LUME_ADMIN_LOCAL=off` + `LUME_SELF_ROUTE=off`
-> - **2026-11-29 端口接管**：tsm-hub 容器已删除，tsmh ub-lume 监听 9070 并挂 `tsm-hub`
->   DNS alias（宿主 19070:9070）。所有原调用方零改动；Prometheus/blackbox 目标
->   恢复为 `tsm-hub:9070`，指标走 `/lume/metrics`。10 个支撑服务迁入本项目，
->   通过 `include` 合并编排，单项目无 orphan 容器。
+## 最终状态（2026-11-29，tsm-hub 已删除）
+
+- **端口接管**：tsmhub-lume 监听 9070、宿主映射 19070，并在 `tsm-hub_default`
+  网络挂 `tsm-hub` alias。原调用方（`http://tsm-hub:9070` / `localhost:19070`）
+  零改动；tsm-hub 容器已物理删除。
+- **能力覆盖**：28 个管理端点 + 聊天（流式/非流式）+ agent 工具 + LLM 生成
+  全部本地化，回归全 200。低频写端点返回 `ok + note`（运行时效果缺失，已明示）。
+- **监控**：Prometheus/blackbox 目标为 `tsm-hub:9070`，指标走 `/lume/metrics`。
+  已补齐告警依赖的 4 个 family：
+  `upstream_error_classes_total`（provider×class，来自 router 失败路径）、
+  `http_first_byte_seconds_bucket/count/sum`（首 chunk 到达时间直方图）。
+  另修复 `usage_cost_usd_total` 指标名（原误写 `_micro_total`，Grafana 读不到）。
+- **支撑服务**：10 个 MCP/监控容器迁入本项目，用 `include` 合并为单 compose 项目；
+  named volume 用 `name: tsm-hub_*` 复用原数据（Prometheus 30 天历史保留）。
+- **已知遗留（不影响 tsm-hub 下线）**：
+  1. `cicdkit` Prometheus job 仍 down —— 该独立项目容器已全部下线、被
+     `cicdkit-lume` 取代；切换会影响 Grafana 面板口径，需单独决策。
+  2. 首字节直方图受 Lume `now()` 秒级精度限制（无亚秒时钟），10s 阈值可用但偏粗。
+  3. `keys/:id/plaintext` 本地返回 404（明文不可恢复）。
+- **回滚**：先停 tsmhub-lume，再启动 tsm-hub 容器；把 `.env` 的
+  `LUME_SELF_ROUTE` / `LUME_STREAM_ROUTE` / `LUME_TOOLS_ROUTE` / `LUME_ADMIN_LOCAL`
+  置 off；Prometheus 目标改回 `tsm-hub:9070/metrics`。

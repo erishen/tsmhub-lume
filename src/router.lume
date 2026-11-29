@@ -8,6 +8,7 @@
 
 import "routes_data.lume" as data;
 import "health.lume" as health;
+import "telemetry.lume" as telemetry;
 
 export func init_db() { health.init_db(); }
 
@@ -178,6 +179,7 @@ export func call_failover(ob, model) {
       return r;
     }
     health.report_failure(pid);
+    telemetry.record_error_class(pid, code);
     push(failed, pid + "=" + str(code));
   }
   return {

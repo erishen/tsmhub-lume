@@ -92,7 +92,55 @@ export func render() {
     out = out + sample("tsm_hub_usage_tokens_total", lbl, int(get(r, "tt", 0)));
     // 微美元整数，避免浮点截断（面板若按美元读需 /1e6）
     let micro = int(round(num(get(r, "cost", 0)) * 1000000));
-    out = out + sample("tsm_hub_usage_cost_usd_micro_total", lbl, micro);
+    // Grafana 面板读的是 _total（数值仍是微美元），旧代码误写成 _micro_total
+    out = out + sample("tsm_hub_usage_cost_usd_total", lbl, micro);
+  }
+
+  // ---- 上游失败类别（对齐 tsm-hub upstream_error_classes_total）----
+  // label: provider, class(auth/quota/rate_limit/upstream_5xx/client_4xx/network/other)
+  let erows = [];
+  if (table_exists("lume_error_classes")) {
+    erows = sql_query(MDB,
+      "select provider, error_class, count(*) n from lume_error_classes " +
+      "group by provider, error_class order by provider, error_class");
+  }
+  out = out + help_type("tsm_hub_upstream_error_classes_total", "counter", "Provider errors by class");
+  for (r in erows) {
+    let lbl = "provider=" + q(str(get(r, "provider", ""))) +
+              ",class=" + q(str(get(r, "error_class", "")));
+    out = out + sample("tsm_hub_upstream_error_classes_total", lbl, int(get(r, "n", 0)));
+  }
+
+  // ---- 流式首字节直方图（对齐 tsm-hub http_first_byte_seconds_*）----
+  // 旧 tsm-hub 是纯内存 counter；这里用 edge.db 持久化，increase()/rate() 仍可用。
+  let frows = [];
+  if (table_exists("lume_first_byte")) {
+    frows = sql_query(MDB,
+      "select route, count(*) n, sum(seconds) s from lume_first_byte " +
+      "group by route order by route");
+  }
+  let les = ["0.1", "0.25", "0.5", "1", "2.5", "5", "10", "30", "+Inf"];
+  out = out + help_type("tsm_hub_http_first_byte_seconds_bucket", "histogram",
+                        "Time to first stream byte (seconds)");
+  for (r in frows) {
+    let rt = str(get(r, "route", ""));
+    let total = int(get(r, "n", 0));
+    let lbl = "route=" + q(rt);
+    for (le in les) {
+      let bound = str(le);
+      let v = total;
+      if (bound != "+Inf") {
+        let b = sql_query(MDB,
+          "select count(*) n from lume_first_byte where route=? and seconds<=?",
+          [rt, float(bound)]);
+        if (len(b) > 0) { v = int(get(b[0], "n", 0)); }
+      }
+      out = out + sample("tsm_hub_http_first_byte_seconds_bucket",
+                         lbl + ",le=" + q(bound), v);
+    }
+    // _sum / _count 属于同一个 histogram family，不再单独声明 TYPE
+    out = out + sample("tsm_hub_http_first_byte_seconds_sum", lbl, num(get(r, "s", 0)));
+    out = out + sample("tsm_hub_http_first_byte_seconds_count", lbl, total);
   }
 
   // ---- 配额拒绝（来自 edge_audit / lume_bill_audit 的事件计数近似）----

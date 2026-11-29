@@ -20,6 +20,7 @@ import "billing.lume" as billing;
 import "fastpath.lume" as fastpath;
 import "admin.lume" as admin;
 import "router.lume" as router;
+import "telemetry.lume" as telemetry;
 import "routes_data.lume" as data;
 
 // tsm-hub 内部入口凭据：上游开启 BillingAuthority=lume 后，Lume 转发 /v1/*
@@ -130,11 +131,17 @@ func try_self_route(mode, key_prefix, body, st) {
     let target = router.pick(str(get(ob, "model", "")));
     if (target == null) { return null; }
     let rq = router.to_request_stream(ob, target);
+    let started = now();
     return { proxy_stream: {
       url: str(get(rq, "url", "")), method: "POST",
       headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
       timeout: 300, allow_private: true,
       on_chunk: func(chunk) {
+        // 首字节：第一个非空 chunk 的到达时间，对齐 tsm-hub 的 first-byte 直方图
+        if (!bool(get(st, "first_byte_recorded", false)) and len(str(chunk)) > 0) {
+          put(st, "first_byte_recorded", true);
+          telemetry.record_first_byte(str(get(ob, "model", "")), now() - started);
+        }
         edge.observe_chunk(st, chunk);
         billing.observe_chunk(st, chunk);
         return chunk;   // 原样透传
