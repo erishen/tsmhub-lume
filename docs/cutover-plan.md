@@ -81,7 +81,12 @@
 > - 验证：白名单 key + 非流式无 tools → Lume 直连 provider（`id=chatcmpl-<uuid>`、
 >   `model=Qwen/Qwen3.8-Flash-Next` 真实模型名、账单落 97 tokens），耗时 31s 含一次
 >   failover；非白名单 key 仍走 tsm-hub。流式/带 tools 仍全部转发 tsm-hub。
-> 下一档：`LUME_SELF_ROUTE_PCT` 比例放量 → `on`。
+> **生产已启用比例放量**（`LUME_SELF_ROUTE_PCT=10`，提交 `a61ec4d`）：
+> ⚠️ 原 hash 用 `int(str(char))`，Lume 对字母返回 0 → 所有 key hash=0 → PCT=10 实际
+> 会切 **100%**。已改为 `sha256` + `regex("[0-9]+")` 提取数字聚合，分布均匀。
+> 验证：`sk-tr-key11`(hash=3) 自路由（真实模型名 Qwen/Qwen3-8B + 账单落账）；
+> `sk-tr-key12`(hash=22) 回落 tsm-hub。当前约 10% 非流式无工具请求由 Lume 直连 provider。
+> 下一档：`on`（全量）。流式/带 tools 仍全部转发 tsm-hub。
 > - 步骤 5（**已实现 metrics + A2A peer**，提交见下）：
 >   - `src/metrics.lume` + `GET /lume/metrics`：输出同名 `tsm_hub_*` family（provider
 >     健康/用量/配额拒绝），Prometheus 改 `metrics_path` 即可、告警规则与 Grafana 零改动。
