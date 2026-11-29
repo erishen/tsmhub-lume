@@ -43,9 +43,13 @@ func self_route_selected(mode, key_prefix, ob) {
   let want_stream = bool(get(ob, "stream", false));
   let tools = get(ob, "tools", null);
   let has_tools = (tools != null and len(tools) > 0);
-  // 带 tools 的请求仍不切（工具执行面部分仍在 tsm-hub）。
-  // 流式由独立开关 LUME_STREAM_ROUTE 控制（默认 off），避免一次性切 70% 流量。
-  if (has_tools) { return false; }
+  // 带 tools 的请求由独立开关 LUME_TOOLS_ROUTE 控制（默认 off）。
+  // 关键：带 tools 的 LLM 调用也能直连 provider——to_request 保留 tools 字段，
+  // provider 的 tool_calls 原样透传，agent-httpd 自己执行本地 DSL tool
+  // （/v1/tools 已返回空目录，不再从 tsm-hub 同步代理工具）。
+  if (has_tools) {
+    if (env_or("LUME_TOOLS_ROUTE", "off") != "on") { return false; }
+  }
   if (want_stream) {
     let sm = env_or("LUME_STREAM_ROUTE", "off");
     if (sm != "on") { return false; }

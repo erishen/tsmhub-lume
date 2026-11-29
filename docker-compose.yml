@@ -57,6 +57,7 @@ services:
       # 流式自路由：off(默认) | on；LUME_STREAM_KEYS 可限定白名单 key（逗号分隔前缀）
       LUME_STREAM_ROUTE: ${LUME_STREAM_ROUTE:-off}
       LUME_STREAM_KEYS: ${LUME_STREAM_KEYS:-}
+      LUME_TOOLS_ROUTE: ${LUME_TOOLS_ROUTE:-off}
       FASTPATH_RULES_FILE: ${FASTPATH_RULES_FILE:-/app/.data/fastpath-rules.json}
       # canary/on 直连 provider 所需密钥（env: 引用，从 gitignored .env 注入）
       TSM_HUB_KEY_KIMI: ${TSM_HUB_KEY_KIMI:-}
