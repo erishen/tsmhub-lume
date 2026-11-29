@@ -468,4 +468,39 @@ export func patch_key(id, body) {
   return { status: 200, ok: true };
 }
 
+// POST /api/usage/clear —— 清空所有 usage JSONL（write_file 覆盖为空）
+export func clear_usage() {
+  let fs = files(AD + "/usage");
+  let n = 0;
+  for (f in fs) {
+    let name = str(f);
+    if (contains(name, ".jsonl")) { write_file(AD + "/usage/" + name, ""); n = n + 1; }
+  }
+  audit_write("clear", "usage", "", str(n) + " files");
+  return { status: 200, ok: true, cleared: true, files: n };
+}
+
+// POST /api/providers/probe 或 /api/models/refresh —— 探测 provider 的 /v1/models
+// 返回 {statuses: {provider_id: "ok"|"error:..."}}
+export func probe_providers() {
+  let c = config_obj();
+  let statuses = {};
+  for (p in get(c, "providers", [])) {
+    if (!bool(get(p, "enabled", false))) { continue; }
+    let pid = str(get(p, "id", ""));
+    let base = str(get(p, "base_url", ""));
+    let keyenv = str(get(p, "api_key", ""));
+    let key = "";
+    if (substr(keyenv, 0, 5) == "env:") { key = str(env(substr(keyenv, 5, len(keyenv) - 5))); }
+    if (len(base) == 0) { put(statuses, pid, "no base_url"); continue; }
+    let hdrs = { "Accept": "application/json" };
+    if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
+    let r = http_get(base + "/models", { headers: hdrs, timeout: 15, allow_private: true });
+    let code = int(get(r, "status", 0));
+    if (code >= 200 and code < 300) { put(statuses, pid, "ok"); }
+    else { put(statuses, pid, "http " + str(code)); }
+  }
+  return { status: 200, ok: true, statuses: statuses };
+}
+
 export func is_local(name) { return local_on(name); }

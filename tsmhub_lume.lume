@@ -200,6 +200,7 @@ get "/api/models/recommendations", (req) => {
 post "/api/providers/probe", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("providers")) { return admin.probe_providers(); }
   return api.proxy("POST", "/api/admin/providers/probe" + qs(req), body_of(req));
 };
 
@@ -280,6 +281,7 @@ get "/api/usage", (req) => {
 post "/api/usage/clear", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("usage")) { return admin.clear_usage(); }
   return api.proxy("POST", "/api/admin/usage/clear" + qs(req), body_of(req));
 };
 
@@ -394,6 +396,7 @@ patch "/api/keys/:id", (req) => {
 post "/api/models/refresh", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("models")) { return admin.probe_providers(); }
   return api.proxy("POST", "/api/admin/models/refresh" + qs(req), body_of(req));
 };
 
