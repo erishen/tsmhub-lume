@@ -288,3 +288,18 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > 未实现、工具执行面（MCP/沙箱/技能）部分仍在 tsm-hub，强切会丢能力。
 > 用户决策："先全切，有问题再处理 tsmhub-lume"。回滚：设 `LUME_SELF_ROUTE=off`
 > 并重建容器（秒级，无需重建镜像）。
+
+> **流式 failover 决策（已定，不做）**：报告核实 tsm-hub 自己也不做中途重试
+> （`proxy.go:727` 流式分支硬编码 `retryable=false`），只在写响应头前换候选、中途断流补
+> `[DONE]`+熔断。Lume 当前"流式不切、转发 tsm-hub"语义与之一致，不是缺口。
+> 框架改 `proxy_stream` 支持首帧前 failover 需 180-350 行 C 改动 + 重编译，收益有限。
+>
+> **工具执行面迁移（已部署，提交 `b921765`/`019788c`）**：
+> 实抓 `/v1/tools` 37 项，但真正被 agent-httpd router 代理的只有 4 项
+> （`echo`/`query_exchange_rate`/`system_info`/`__nope__`）——
+> `get_time`/`calc`/`fetch_url`/`remember`/`recall` 被 agent-httpd 内建拦截，
+> `execute_code` 被 DSL 工具拦截，所有 `mcp:*` 被 router.c:633 跳过。
+> 已本地实现并部署 10 个 DSL tool：`calc`（递归下降表达式求值）、`echo`、`get_time`
+> （UTC+8）、`query_exchange_rate`（open.er-api.com，外网不可达时优雅返回 error）、
+> 5 个只读 `tsm_*`、`execute_code`（mcp-sandbox）。`system_info`（Go 运行时信息无等价）
+> 与 `__nope__`（占位）不迁。`ROUTER_API_URL` 仍指自身，空目录方案待定。
