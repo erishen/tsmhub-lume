@@ -95,6 +95,9 @@ smoke:
 # 容器：http://127.0.0.1:19070（容器内 9070，并挂 tsm-hub 网络 alias）。
 docker: $(LUME_LINUX_TGZ)
 	@bash scripts/guard_expose.sh docker
+	# Dockerfile.clean 依赖本地 lume-bin:0.14.2 基础镜像，先显式构建
+	@docker build --target lume-bin -t lume-bin:0.14.2 \
+	  --build-arg LUME_SHA256=$(LUME_SHA256) .
 	@docker compose up -d --build
 	@echo "▶ http://127.0.0.1:19070"
 

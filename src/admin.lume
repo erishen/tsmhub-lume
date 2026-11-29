@@ -36,8 +36,15 @@ export func config_raw() {
 }
 
 export func config_obj() {
-  let j = admin_json("/config.json");
+  let raw = read_file(AD + "/config.json");
+  let j = null;
+  if (raw != null and len(str(raw)) > 0) {
+    let pj = try(() => json(str(raw)));
+    if (pj.err == null) { j = pj.ok; }
+  }
   if (j == null) { return {}; }
+  // 乐观并发标记：save_config 写入前校验，防止 workers=2 下后写覆盖先写
+  put(j, "_sig", sha256(str(raw)));
   return j;
 }
 
@@ -408,14 +415,24 @@ export func external_tools() {
 func save_config(cfg) {
   let dst = AD + "/config.json";
   let tmp = AD + "/.config-lume.tmp";
-  // workers=2：用 flock 串行化整个 read-modify-write，避免并发写互相覆盖
-  lock_file(AD + "/.config-lume.lock", 5000);
-  write_file(tmp, stringify(cfg));
-  // Lume 无 rename 内建：read_file(tmp) 再 write_file(dst) 覆盖（单写者，无并发）
+  if (!bool(lock_file(AD + "/.config-lume.lock", 5000))) {
+    error("config_lock_timeout");
+  }
+  // 乐观版本校验：读取时的快照若已被别的请求改写，直接拒绝，避免丢失更新
+  let cur = read_file(dst);
+  let cur_sig = cur == null ? "" : sha256(str(cur));
+  if (str(get(cfg, "_sig", "")) != cur_sig) {
+    unlock_file();
+    error("config_version_conflict");
+  }
+  let out = {};
+  for (k in keys(cfg)) { if (k != "_sig") { put(out, k, get(cfg, k, null)); } }
+  write_file(tmp, stringify(out));
+  // Lume 无 rename 内建：读回校验后短窗口覆盖
   let raw = read_file(tmp);
+  if (raw == null or len(str(raw)) < 2) { unlock_file(); error("config_write_failed"); }
   write_file(dst, str(raw));
-  // 无 unlink 内建：至少把含完整凭据的临时文件清空，避免长期残留
-  write_file(tmp, "");
+  write_file(tmp, "");   // 无 unlink：清空含凭据的临时文件
   unlock_file();
   return true;
 }
@@ -806,7 +823,7 @@ export func observability() {
   let days = 30;
   if (rv != null and str(rv) != "") { days = int(str(rv)); }
   let cutoff = strftime("%Y-%m-%d", now() - days * 86400);
-  sql_write(AD + "/audit.db", "delete from audit_log where substr(ts,1,10) < ?", [cutoff]);
+  sql_write(AD + "/audit.db", "delete from audit_log where ts < ?", [cutoff + "T00:00:00Z"]);
   let ov = overview();
   let u = usage(7, 500);
   let uj = try(() => json(str(u)));
