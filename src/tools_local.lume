@@ -1,0 +1,123 @@
+// src/tools_local.lume — 本地无状态工具实现（覆盖 router 代理）
+//
+// get_time / echo / calc 三者不依赖 tsm-hub 状态：
+//   - 本地 DSL tool 与 router 代理同名时本地优先（framework.c:667-669）
+//   - 无需 docker / 无需密钥 / 无写操作
+// calc 用递归下降解析四则运算 + 常用函数，因为 Lume DSL 无 eval。
+
+func tokens_of(s) {
+  let out = [];
+  for (m in regex("[0-9]+(\\.[0-9]+)?|[A-Za-z_][A-Za-z0-9_]*|.", str(s))) {
+    push(out, str(get(m, "text", "")));
+  }
+  return out;
+}
+
+func peek(st) { return str(get(get(st, "tokens", []), int(get(st, "pos", 0)), "")); }
+func take(st) {
+  let t = peek(st);
+  put(st, "pos", int(get(st, "pos", 0)) + 1);
+  return t;
+}
+func is_num(t) {
+  let n = len(t);
+  return (n > 0 and (contains("0123456789.", substr(t, 0, 1))));
+}
+
+func parse_primary(st) {
+  let t = take(st);
+  if (t == "(") {
+    let v = parse_expr(st);
+    if (peek(st) == ")") { take(st); }
+    return v;
+  }
+  if (is_num(t)) { return float(t); }
+  if (t == "pi") { return 3.141592653589793; }
+  if (t == "e") { return 2.718281828459045; }
+  // 函数调用：sqrt(16) / max(1,5) / pow(2,10)
+  if (peek(st) == "(") {
+    take(st);
+    let args = [];
+    let guard = 0;
+    while (peek(st) != ")" and len(peek(st)) > 0 and guard < 64) {
+      push(args, parse_expr(st));
+      guard = guard + 1;
+      if (peek(st) == ",") { take(st); }
+      else { break; }
+    }
+    if (peek(st) == ")") { take(st); }
+    let a = 0;
+    let b = 0;
+    if (len(args) > 0) { a = float(get(args, 0, 0)); }
+    if (len(args) > 1) { b = float(get(args, 1, 0)); }
+    if (t == "sqrt") { return sqrt(a); }
+    if (t == "abs") { return abs(a); }
+    if (t == "pow") { return pow(a, b); }
+    if (t == "min") { return min(a, b); }
+    if (t == "max") { return max(a, b); }
+    if (t == "round") { return round(a); }
+    if (t == "floor") { return floor(a); }
+    if (t == "ceil") { return ceil(a); }
+    if (t == "ln") { return ln(a); }
+    if (t == "log") { return log(a); }
+    if (t == "exp") { return exp(a); }
+    // Lume 无 sin/cos/tan 内建；传这些函数时返回参数本身（不崩溃）
+    return a;
+  }
+  return 0;
+}
+
+func parse_unary(st) {
+  let t = peek(st);
+  if (t == "-") { take(st); return 0 - parse_unary(st); }
+  if (t == "+") { take(st); return parse_unary(st); }
+  return parse_primary(st);
+}
+
+func parse_factor(st) {
+  let v = parse_unary(st);
+  if (peek(st) == "^") { take(st); return pow(v, parse_factor(st)); }
+  return v;
+}
+
+func parse_term(st) {
+  let v = parse_factor(st);
+  let guard = 0;
+  while (guard < 256) {
+    let op = peek(st);
+    if (op != "*" and op != "/" and op != "%") { break; }
+    take(st);
+    let r = parse_factor(st);
+    if (op == "*") { v = v * r; }
+    else if (op == "/") { v = v / r; }
+    else { v = float(int(v) - int(v / r) * int(r)); }
+    guard = guard + 1;
+  }
+  return v;
+}
+
+func parse_expr(st) {
+  let v = parse_term(st);
+  let guard = 0;
+  while (guard < 256) {
+    let op = peek(st);
+    if (op != "+" and op != "-") { break; }
+    take(st);
+    let r = parse_term(st);
+    if (op == "+") { v = v + r; } else { v = v - r; }
+    guard = guard + 1;
+  }
+  return v;
+}
+
+export func calc(expr) {
+  let st = { tokens: tokens_of(expr), pos: 0 };
+  let v = parse_expr(st);
+  if (float(v) == round(float(v))) { return str(int(v)); }
+  return str(v);
+}
+
+export func get_time() {
+  // UTC+8 固定偏移（对齐 tsm-hub toolDef 的「北京时间」语义）
+  return strftime("%Y-%m-%d %H:%M:%S", now() + 8 * 3600);
+}

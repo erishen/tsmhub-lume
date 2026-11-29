@@ -553,6 +553,23 @@ get "/api/edge/shadow", (req) => {
            body: stringify(shadow.results(get(qp, "days", 7))) };
 };
 
+// ---- 本地无状态工具（覆盖 router 代理，不依赖 tsm-hub）----
+// 与 router 代理同名时本地优先（framework.c:667-669）；这三个工具纯本地计算。
+import "src/tools_local.lume" as tools_local;
+
+tool "get_time", "获取当前北京时间（UTC+8）。", {}, func(arg) {
+  return tools_local.get_time();
+};
+
+tool "echo", "原样回显文本，用于测试。", { text: string }, func(arg) {
+  return str(get(arg, "text", ""));
+};
+
+tool "calc", "计算数学表达式，支持四则运算 + 括号 + 函数（sqrt/pow/abs/min/max/round/floor/ceil/log/exp）。",
+  { expression: string }, func(arg) {
+  return tools_local.calc(str(get(arg, "expression", "")));
+};
+
 // ---- 沙箱 execute_code（外部 MCP 服务，零 C 改动）----
 // 独立 mcp-sandbox 容器持有 docker.sock；本容器不提权。
 // 本地 DSL tool 与 router 代理同名时本地优先，覆盖旧的 tsm-hub 代理工具。
