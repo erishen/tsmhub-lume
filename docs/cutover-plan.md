@@ -367,14 +367,13 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 - **监控**：Prometheus/blackbox 目标为 `tsm-hub:9070`，指标走 `/lume/metrics`。
   已补齐告警依赖的 4 个 family：
   `upstream_error_classes_total`（provider×class，来自 router 失败路径）、
-  `http_first_byte_seconds_bucket/count/sum`（首 chunk 到达时间直方图）。
+  `http_first_byte_seconds_bucket/count/sum`（首 chunk 到达时间直方图，毫秒精度）。
   另修复 `usage_cost_usd_total` 指标名（原误写 `_micro_total`，Grafana 读不到）。
 - **支撑服务**：10 个 MCP/监控容器迁入本项目，用 `include` 合并为单 compose 项目；
   named volume 用 `name: tsm-hub_*` 复用原数据（Prometheus 30 天历史保留）。
 - **已知遗留（不影响 tsm-hub 下线）**：
-  1. `cicdkit` Prometheus job 仍 down —— 该独立项目容器已全部下线、被
-     `cicdkit-lume` 取代；切换会影响 Grafana 面板口径，需单独决策。
-  2. 首字节直方图受 Lume `now()` 秒级精度限制（无亚秒时钟），10s 阈值可用但偏粗。
+  2. 首字节的时间戳用 SQLite `strftime('%f','now')` 取毫秒（不依赖框架改动），
+     已验证输出为小数秒（如 sum=16.302），无需重编 lume 二进制。
   3. `keys/:id/plaintext` 本地返回 404（明文不可恢复）。
 - **回滚**：先停 tsmhub-lume，再启动 tsm-hub 容器；把 `.env` 的
   `LUME_SELF_ROUTE` / `LUME_STREAM_ROUTE` / `LUME_TOOLS_ROUTE` / `LUME_ADMIN_LOCAL`

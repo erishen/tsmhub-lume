@@ -131,7 +131,7 @@ func try_self_route(mode, key_prefix, body, st) {
     let target = router.pick(str(get(ob, "model", "")));
     if (target == null) { return null; }
     let rq = router.to_request_stream(ob, target);
-    let started = now();
+    let started = telemetry.now_ms();
     return { proxy_stream: {
       url: str(get(rq, "url", "")), method: "POST",
       headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
@@ -140,7 +140,7 @@ func try_self_route(mode, key_prefix, body, st) {
         // 首字节：第一个非空 chunk 的到达时间，对齐 tsm-hub 的 first-byte 直方图
         if (!bool(get(st, "first_byte_recorded", false)) and len(str(chunk)) > 0) {
           put(st, "first_byte_recorded", true);
-          telemetry.record_first_byte(str(get(ob, "model", "")), now() - started);
+          telemetry.record_first_byte(str(get(ob, "model", "")), telemetry.now_ms() - started);
         }
         edge.observe_chunk(st, chunk);
         billing.observe_chunk(st, chunk);

@@ -17,6 +17,16 @@ export func init_db() {
     "ts real, route text, seconds real)");
 }
 
+// Lume 的 now() 只有秒级精度；SQLite 的 strftime('%f','now') 给出毫秒。
+// 用它替代框架改动，首字节直方图可达 1ms 分辨率。
+export func now_ms() {
+  let r = sql_query(TELEM_DB,
+    "select cast(strftime('%s','now') as integer)*1000 + " +
+    "cast(strftime('%f','now')*1000 as integer) ms");
+  if (len(r) > 0) { return int(get(r[0], "ms", 0)); }
+  return int(now()) * 1000;
+}
+
 // 把 HTTP 状态码映射成 tsm-hub 同款失败类别（见 rules 的 class 标签）
 export func record_error_class(provider, code) {
   let cls = "other";
@@ -31,8 +41,8 @@ export func record_error_class(provider, code) {
             [now(), str(provider), cls]);
 }
 
-// 流式响应首个非空 chunk 相对请求起始的耗时（秒）
-export func record_first_byte(rt, secs) {
+// 流式响应首个非空 chunk 相对请求起始的耗时（毫秒 → 秒）
+export func record_first_byte(rt, ms) {
   sql_write(TELEM_DB, "insert into lume_first_byte values (?, ?, ?)",
-            [now(), str(rt), float(secs)]);
+            [now(), str(rt), float(ms) / 1000.0]);
 }
