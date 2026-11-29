@@ -84,8 +84,8 @@ services:
     networks: [tsm-hub_default]
     volumes:
       - ../tsm-hub/mcp/node_modules:/mcp/node_modules:ro
-    # 原 command 指向已不存在的 fetch-mcp-server.cjs；用现存 server-filesystem 代替
-    command: ["8000", "node /mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js /tmp"]
+    # fetch-mcp-server.cjs 已补回（轻量 MCP fetch_url，SSRF 防护），恢复原 command
+    command: ["8000", "node /mcp/node_modules/fetch-mcp-server.cjs"]
     healthcheck:
       test: ["CMD", "node", "-e", "require('net').connect(8000,'127.0.0.1').on('connect',function(){process.exit(0)}).on('error',function(){process.exit(1)})"]
       interval: 30s
