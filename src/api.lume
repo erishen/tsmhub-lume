@@ -344,33 +344,6 @@ func upstream_v1(method, path, body, auth) {
   return http_get(url, opts);
 }
 
-export func client_proxy(method, path, req) {
-  // 拒绝路径穿越（防御纵深）：客户端不应在 /v1/* 用 ".."。
-  if (!client_path_ok(path)) {
-    return { status: 400, type: "application/json", body: stringify({ error: "invalid path" }) };
-  }
-  // 客户端 Key 从 X-Api-Key / ?api_key= / Authorization Bearer / TSM_CLIENT_KEY
-  // 依次取（见 client_auth）；统一拼成上游认的 Bearer。
-  let key = client_auth(req);
-  let auth = "";
-  if (len(key) > 0) { auth = "Bearer " + key; }
-  let body = null;
-  let b = get(req, "body", null);
-  if (b != null) { body = str(b); }
-  let r = upstream_v1(method, path, body, auth);
-  let code = int(get(r, "status", 0));
-  let raw = get(r, "body", "");
-  if (code == 0) {
-    return {
-      status: 502,
-      type: "application/json",
-      body: stringify({ ok: false, error: "无法连接 tsm-hub 上游 " + base() + "：" + str(get(r, "err", "连接失败")) }),
-    };
-  }
-  let hdrs = get(r, "headers", {});
-  let ctype = str(get(hdrs, "content-type", "application/json"));
-  return { status: code, type: ctype, body: str(raw) };
-}
 
 // 流式透传（proxy_stream 信封，真流式）：把 /v1/* 请求转发到上游并逐块回传。
 // 与 client_proxy 的区别：不缓冲整响应（SSE/长响应首字节更快、内存 O(块)）。

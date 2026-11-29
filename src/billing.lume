@@ -129,8 +129,16 @@ func extract_usage(acc) {
 }
 
 // on_chunk 回调：累积响应，拿到 usage 后计一次费，原样返回块
+// 流式缓冲只保留尾部，避免长回答占用 O(完整响应) 内存；
+// usage 一般在末尾帧，尾部窗口足够解析。
+func append_capped(old, chunk) {
+  let s = str(old) + str(chunk);
+  if (len(s) > 65536) { s = substr(s, len(s) - 65536, 65536); }
+  return s;
+}
+
 export func observe_chunk(st, chunk) {
-  put(st, "bill_buf", str(get(st, "bill_buf", "")) + str(chunk));
+  put(st, "bill_buf", append_capped(get(st, "bill_buf", ""), chunk));
   if (bool(get(st, "billed", false))) { return; }
   let u = extract_usage(str(get(st, "bill_buf", "")));
   if (u != null) {
