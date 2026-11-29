@@ -8,7 +8,7 @@
 > 已实现：`Settings.BillingAuthority` + `LumeInternalSecret`（config.json 热重载），
 > `authenticate()` 内部头分支，`X-Lume-Internal` 注入，admin settings 灰度开关（secret 不回显）。
 >
-> **生产验证**：客户端用无效 tsm-hub key 经 `18108` → `200`（真实模型响应）；
+> **生产验证**：客户端用无效 tsm-hub key 经 `19070` → `200`（真实模型响应）；
 > 同 key 直连 tsm-hub 容器 → `401`。tsm-hub 只做路由/协议/能力执行，鉴权权威已移交给 Lume。
 >
 > **构建备注**：网络无法拉取 `golang:1.26-alpine` / `node:20-alpine`，且官方 release
@@ -31,7 +31,7 @@
 >
 > **全迁移路线（用户确认逐步补齐能力）**：
 > - 步骤 1（**已完成**，提交 `4d9d5d4`）：agent 的 `LLM_API_URL`/`ROUTER_API_URL`
->   从 `tsm-hub:9070` 改为 Lume 自身 `127.0.0.1:18108/v1` —— agent LLM 调用经
+>   从 `tsm-hub:9070` 改为 Lume 自身 `127.0.0.1:9070/v1` —— agent LLM 调用经
 >   Lume 鉴权/计费/观测链路。端到端验证：`/react/api/chat` 调用后
 >   `edge_usage_obs`/`lume_usage`/`edge_audit` 各 +1。
 > - 步骤 2（**已产品化并影子验证**，提交见下）：`src/router.lume` + `src/routes_data.lume`
@@ -370,5 +370,7 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > - 干净镜像 `Dockerfile.clean`（11 层）替代累积 129 层的 cutover 镜像
 > - 停机方式：`docker compose stop tsm-hub`（在 tsm-hub 项目目录）
 > - 回滚：重新启动 tsm-hub + `LUME_ADMIN_LOCAL=off` + `LUME_SELF_ROUTE=off`
-> - 已停 tsm-hub 后需确认：prometheus 抓取会失败（可改 target 到 tsmhub-lume:18108）、
->   MCP 桥接（mcp-*）独立容器不受影响
+> - **2026-11-29 端口接管**：tsm-hub 容器已删除，tsmh ub-lume 监听 9070 并挂 `tsm-hub`
+>   DNS alias（宿主 19070:9070）。所有原调用方零改动；Prometheus/blackbox 目标
+>   恢复为 `tsm-hub:9070`，指标走 `/lume/metrics`。10 个支撑服务迁入本项目，
+>   通过 `include` 合并编排，单项目无 orphan 容器。

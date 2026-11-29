@@ -154,10 +154,11 @@ func try_self_route(mode, key_prefix, body, st) {
 }
 
 export func base() {
+  // tsm-hub 已下线，Lume 接管 9070。base() 仅保留兼容（默认自身 loopback）。
   let b = env("TSM_BASE");
   if (b == null) { return "http://127.0.0.1:9070"; }
   let s = str(b);
-  if (len(s) == 0) { return "http://127.0.0.1:9070"; }
+  if (len(s) == 0 or str(s) == "http://tsm-hub:9070") { return "http://127.0.0.1:9070"; }
   // 去掉末尾斜杠，避免拼出 "//api/admin/..."。
   if (substr(s, len(s) - 1) == "/") { return substr(s, 0, len(s) - 1); }
   return s;
@@ -457,11 +458,11 @@ export func chat(body) {
   return { status: 200, body: get(r, "data") };
 }
 
-// 健康检查：只探测上游 /healthz（轻量公开端点），不再调 /api/admin/health。
+// 健康检查：tsm-hub 已下线，进程活着即健康；provider 数据来自本地。
 // provider 清单与健康来自 Lume 本地（routes_data + lume_health），减少 30s 轮询
 // 对 tsm-hub admin 的持续依赖。admin 健康仍可在 /api/observability 按需获取。
 export func health() {
-  let hz = fetch_json("GET", "/healthz", null, false);
+  // tsm-hub 已下线：不再探测上游 /healthz，进程活着即 ok
   let provs = data.providers();
   let total = len(keys(provs));
   let enabled = 0;
@@ -474,14 +475,13 @@ export func health() {
     if (len(rows) > 0) { local_health = int(get(rows[0], "n", 0)); }
   }
   return {
-    ok: get(hz, "ok", false),
+    ok: true,
     service: "tsmhub-lume",
     upstream: base(),
-    healthz_status: int(get(hz, "status", 0)),
     providers_total: total,
     providers_enabled: enabled,
     providers_observed: local_health,
-    error: str(get(hz, "err", "")),
+    error: "",
   };
 }
 

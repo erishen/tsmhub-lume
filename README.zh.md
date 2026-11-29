@@ -338,14 +338,15 @@ vendor 脚本、Dockerfile build-arg、CI 都从它读取，升级只改这一�
 常被 TLS 重置），本机与 CI 行为一致。
 
 ```bash
-make docker        # → http://127.0.0.1:18108
+make docker        # → http://127.0.0.1:19070
 make docker-logs
 docker compose down
 ```
 
-- 端口 **18108**（只发布到 `127.0.0.1`）。
-- 接入已有的 `tsm-hub_default` 网络，容器内用 `http://tsm-hub:9070` 访问上游
-  （tsm-hub 只把 9070 暴露在自己的容器网络里，宿主侧映射的 19070 在容器里够不着）。
+- 端口 **19070**（只发布到 `127.0.0.1`）。
+- 加入 `tsm-hub_default` 网络并挂 `tsm-hub` DNS alias：调用方继续使用
+  `http://tsm-hub:9070`（容器内）或 `http://127.0.0.1:19070`（宿主），无需改动。
+  原 tsm-hub 容器已删除，聊天与管理面全部本地处理。
 - 上游口令走挂载文件 `.data/admin.token`（`TSM_ADMIN_FILE`），不进镜像、不上命令行。
 
 ## 版本

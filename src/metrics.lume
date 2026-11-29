@@ -1,7 +1,7 @@
 // src/metrics.lume — Prometheus 文本输出（对齐 tsm-hub /metrics 的同名 family）
 //
 // ⚠️ 保持 `tsm_hub_*` 前缀 + 相同 label 集合，使现有 prometheus.rules.yml /
-// Grafana 面板零改动，Prometheus 只需把 job target 切到 tsmhub-lume:18108。
+// Grafana 面板零改动，Prometheus 只需把 job target 切到 tsm-hub:9070。
 //
 // 当前覆盖有数据的 family（约 1/3）：
 //   tsm_hub_upstream_healthy / requests_total / errors_total / latency_ms / half_open /

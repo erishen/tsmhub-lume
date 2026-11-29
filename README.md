@@ -340,13 +340,13 @@ No host Node is needed in the container: the `Dockerfile` builds in two stages a
 The lume binary is downloaded as a tarball and SHA256-verified on the **host** by `make docker`. The version and checksum have a **single source of truth** in the root `lume.version` (currently `v0.14.2`); the Makefile, vendor script, Dockerfile build-arg, and CI all read from it, so upgrading means editing one place. The Dockerfile only COPYs and re-verifies with the passed SHA — zero network dependency at build time (the apk CDN / GitHub in the VM are often TLS-reset), with consistent behavior locally and in CI.
 
 ```bash
-make docker        # → http://127.0.0.1:18108
+make docker        # → http://127.0.0.1:19070
 make docker-logs
 docker compose down
 ```
 
-- Port **18108** (published only to `127.0.0.1`).
-- Joins the existing `tsm-hub_default` network; inside the container the upstream is `http://tsm-hub:9070` (tsm-hub only exposes 9070 on its own container network; the host-side mapping on 19070 is not reachable from inside the container).
+- Port **19070** (published only to `127.0.0.1`).
+- Joins the existing `tsm-hub_default` network with the `tsm-hub` DNS alias, so callers keep using `http://tsm-hub:9070` (containers) or `http://127.0.0.1:19070` (host). The legacy tsm-hub container has been removed; all chat/admin traffic is handled locally.
 - The upstream credential comes from the mounted file `.data/admin.token` (`TSM_ADMIN_FILE`), never baked into the image or placed on the command line.
 
 ## Version

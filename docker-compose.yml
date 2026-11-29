@@ -1,12 +1,19 @@
-# tsmhub-lume —— 本机容器运行（宿主机 127.0.0.1:18108）
+# tsmhub-lume —— 接管原 tsm-hub 的网关端口（容器内 9070 / 宿主 127.0.0.1:19070）
 #
-# 接入已有的 tsm-hub 容器所在网络（tsm-hub_default），容器内用
-# http://tsm-hub:9070 访问上游（tsm-hub 只把 9070 暴露在自己的容器网络里，
-# 宿主侧映射的 19070 在容器里够不着）。管理口令走挂载文件，不进镜像、不上命令行。
+# 加入 tsm-hub_default 网络并挂 tsm-hub alias，因此调用方继续用
+# http://tsm-hub:9070（容器内）或 http://localhost:19070（宿主）即可，无需改动。
+# 原 tsm-hub 容器已删除，10 个支撑服务由 docker-compose.services.yml 提供
+# （通过 include 合入同一项目，避免 orphan 容器被误删）。
+# 管理口令走挂载文件，不进镜像、不上命令行。
 #
 #   make docker            # 构建 + 起容器
 #   make docker-logs       # 跟日志
 #   make docker-down       # 停掉
+
+# 10 个支撑服务（MCP 桥 ×5 + Prometheus/Alertmanager/Grafana/blackbox/钉钉桥）
+# 与原 tsm-hub 容器解耦后由本文件统一编排，include 保证单项目无 orphan 警告。
+include:
+  - docker-compose.services.yml
 
 services:
   # 沙箱 execute_code 执行面：唯一持有 docker.sock 的容器（等同宿主 root）。
@@ -26,7 +33,9 @@ services:
       SANDBOX_CPUS: "1"
       SANDBOX_MAX_OUTPUT_KB: "100"
     networks:
-      - tsm-hub_default
+      tsm-hub_default:
+        aliases:
+          - tsm-hub
 
   tsmhub-lume:
     build:
@@ -38,9 +47,9 @@ services:
     image: tsmhub-lume:dev
     container_name: tsmhub-lume
     ports:
-      - "127.0.0.1:18108:18108"
+      - "127.0.0.1:19070:9070"
     environment:
-      TSM_BASE: ${TSM_BASE:-http://tsm-hub:9070}
+      TSM_BASE: ${TSM_BASE:-http://127.0.0.1:9070}
       TSM_WRITE_GATE: ${TSM_WRITE_GATE:-off}
       # 文件不存在时 admin_secret() 返回空串（上游未开鉴权的情况）。
       TSM_ADMIN_FILE: /app/.data/admin.token
@@ -92,8 +101,8 @@ services:
       # 的 LLM 调用也经过 Lume 的鉴权/计费/观测链路（DSL /v1 路由注入内部头后再
       # 转发上游）。ROUTER_API_URL 同理指向自身，目录同步经 Lume /v1/tools。
       # LLM_API_KEY 留空 = 内置离线演示引擎（agent-httpd 在 C 层读取，不走 DSL env()）。
-      LLM_API_URL: ${LLM_API_URL:-http://127.0.0.1:18108/v1/chat/completions}
-      ROUTER_API_URL: ${ROUTER_API_URL:-http://127.0.0.1:18108/v1}
+      LLM_API_URL: ${LLM_API_URL:-http://127.0.0.1:9070/v1/chat/completions}
+      ROUTER_API_URL: ${ROUTER_API_URL:-http://127.0.0.1:9070/v1}
       LLM_MODEL: ${LLM_MODEL:-auto}
       # 可选：页面 model 覆盖白名单（逗号分隔，须与 tsm-hub 路由名逐字一致）。
       # 留空 = 不限制，由 tsm-hub 路由表和 Key 权限裁决。
@@ -101,7 +110,7 @@ services:
       LLM_TIMEOUT: ${LLM_TIMEOUT:-120}
       LLM_API_KEY: ${TSM_CLIENT_KEY:-}
       LUME_BIND: 0.0.0.0
-      LUME_PORT: "18108"
+      LUME_PORT: "9070"
     volumes:
       # 可写：router 同步 MCP 目录缓存到 .data/mcp-servers-router.json；
       # admin.token 仍是 0600，仅容器用户可读。
@@ -109,9 +118,12 @@ services:
       # 管理面本地化：只读挂载 tsm-hub 的数据目录（停 tsm-hub 后仍可读）
       - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:rw
     networks:
-      - tsm-hub_default
+      tsm-hub_default:
+        aliases:
+          - tsm-hub
     restart: unless-stopped
 
 networks:
   tsm-hub_default:
     external: true
+    name: tsm-hub_default

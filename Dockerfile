@@ -59,17 +59,17 @@ COPY src ./src
 COPY vendor/lume-core ./vendor/lume-core
 RUN chown -R 10001:10001 /app
 
-# 上游默认指向同网络的 tsm-hub 容器；端口固定 18108（宿主机侧由 compose 发布）。
+# 接管原 tsm-hub 的网关端口：容器内 9070（宿主由 compose 映射到 19070）。
 ENV LUME_BIND=0.0.0.0 \
-    LUME_PORT=18108 \
-    TSM_BASE=http://tsm-hub:9070 \
+    LUME_PORT=9070 \
+    TSM_BASE=http://127.0.0.1:9070 \
     TSM_WRITE_GATE=off
 
 USER 10001
-EXPOSE 18108
+EXPOSE 9070
 
 # 只看本进程是否在服务；上游掉线由 /api/health 的 ok 字段体现。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:18108/api/health >/dev/null || exit 1
+  CMD curl -fsS http://127.0.0.1:9070/api/health >/dev/null || exit 1
 
 CMD ["/usr/local/bin/lume", "tsmhub_lume.lume"]
