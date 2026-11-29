@@ -1,5 +1,5 @@
 node_modules/
-www/app.js
+# www/app.js 是预构建产物：Dockerfile.clean 直接 COPY www/，不能再排除
 .data/
 logs/
 .git/

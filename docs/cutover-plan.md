@@ -407,8 +407,8 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
    `.env` 的 `LUME_MGMT_ALLOWED_IPS`（Docker 发布端口显示为网桥网关）。
    `/api/health`、`/api/meta`、`/api/edge/health` 例外，供监控探针使用；
    `/v1/*`、`/peer/*`、`/lume/metrics` 不受限。验证：跨容器 `/api/keys` 403、
-   `/api/health` 200、跨容器 LLM 调用正常。写闸门仍为 `off`（本机单人场景），
-   若需真正的多级审批可再启用 `TSM_WRITE_GATE=execute/approve` + htpasswd。
+   `/api/health` 200、跨容器 LLM 调用正常。写闸门当前为 `execute`（execute 类需 agent_operator，approve 类需 human_admin），
+   管理面同时限制来源 IP；如需更严格的多级审批可切 `approve`。
 2. **Grafana 口令**：已用 `grafana cli admin reset-admin-password` 重置为强随机口令，
    写入 gitignored `.env` 的 `GRAFANA_ADMIN_PASSWORD`；compose 去掉 `:-admin`
    弱默认。验证新口令 200、旧 `admin` 401。（口令不在仓库，也不在本文档中。）
