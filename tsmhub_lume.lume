@@ -185,6 +185,7 @@ get "/api/providers", (req) => {
 };
 
 get "/api/balances", (req) => {
+  if (admin.is_local("providers")) { return { status: 200, type: "application/json", body: admin.balances() }; }
   return api.proxy("GET", "/api/admin/providers/balances" + qs(req), null);
 };
 
@@ -286,6 +287,7 @@ post "/api/usage/clear", (req) => {
 };
 
 get "/api/observability", (req) => {
+  if (admin.is_local("observability")) { return { status: 200, type: "application/json", body: stringify(admin.observability()) }; }
   return api.proxy("GET", "/api/admin/observability/overview" + qs(req), null);
 };
 
@@ -341,6 +343,7 @@ get "/api/platforms", (req) => {
 post "/api/tools/invoke", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("tools")) { return admin.invoke_tool(body_of(req)); }
   return api.proxy("POST", "/api/admin/tools/invoke" + qs(req), body_of(req));
 };
 
@@ -407,6 +410,7 @@ get "/api/skills/:name", (req) => {
 post "/api/a2a/invoke", (req) => {
   let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("a2a")) { return admin.a2a_invoke(body_of(req)); }
   return api.proxy("POST", "/api/admin/a2a/invoke" + qs(req), body_of(req));
 };
 
@@ -450,6 +454,7 @@ get "/api/external-mcps/candidates", (req) => {
 post "/api/external-mcps/suggest", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("external-mcps")) { return admin.external_mcps_suggest(body_of(req)); }
   return api.proxy("POST", "/api/admin/external-mcps/suggest" + qs(req), body_of(req));
 };
 
@@ -468,6 +473,7 @@ delete "/api/external-mcps/:server", (req) => {
 post "/api/fastpath/generate", (req) => {
   let g = guard.check(req, "approve");
   if (not get(g, "allowed", false)) { return deny(g); }
+  if (admin.is_local("fastpath")) { return admin.fastpath_generate(body_of(req)); }
   return api.proxy("POST", "/api/admin/fastpath/generate" + qs(req), body_of(req));
 };
 

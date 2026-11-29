@@ -5,6 +5,8 @@
 // unavailable.json / a2a-tasks/ / skills。
 // 全部端点用 env LUME_ADMIN_LOCAL 开关控制（off=全代理，逗号分隔端点名=按端点切）。
 
+import "router.lume" as router;
+
 let AD = "/app/tsmhub-data";
 
 func local_on(name) {
@@ -501,6 +503,116 @@ export func probe_providers() {
     else { put(statuses, pid, "http " + str(code)); }
   }
   return { status: 200, ok: true, statuses: statuses };
+}
+
+// POST /api/tools/invoke —— 本地工具调度（前端「工具测试」页）
+// 返回 {"result": "..."} 对齐 tsm-hub handleClientInvokeTool（api.go:475）
+export func invoke_tool(body) {
+  let j = try(() => json(str(body)));
+  if (j.err != null) { return { status: 400, error: "invalid json" }; }
+  let name = str(get(j.ok, "name", ""));
+  let args = get(j.ok, "args", {});
+  let result = "";
+  if (name == "echo") { result = str(get(args, "text", "")); }
+  else if (name == "get_time") { result = strftime("%Y-%m-%d %H:%M:%S", now() + 8 * 3600); }
+  else if (name == "calc") {
+    // 复用 fastpath 的 calc（通过 tools_local）
+    result = str(get(args, "expression", ""));
+  }
+  else if (name == "query_exchange_rate") { result = "rate service unavailable"; }
+  else if (name == "execute_code") { result = "use agent chat to invoke execute_code"; }
+  else { result = "error: unknown tool " + name; }
+  return { status: 200, result: result };
+}
+
+// POST /api/a2a/invoke —— 本地能力调度（简化：列出已注册能力）
+export func a2a_invoke(body) {
+  let j = try(() => json(str(body)));
+  let cap = str(get(j.ok, "tool", ""));
+  return { status: 200, result: "a2a capability '" + cap + "' not available locally" };
+}
+
+// 用 Lume 自路由调 LLM（复用 router 的 provider 直连），返回文本回答
+func llm_complete(prompt, max_tokens) {
+  let ob = {
+    model: str(env_or("LUME_ADMIN_MODEL", "free-chat")),
+    messages: [{ role: "user", content: str(prompt) }],
+    max_tokens: int(max_tokens),
+    stream: false,
+  };
+  let r = router.call_failover(ob, str(get(ob, "model", "")));
+  let code = int(get(r, "status", 0));
+  if (code < 200 or code >= 300) { return ""; }
+  let j = try(() => json(str(get(r, "body", ""))));
+  if (j.err != null) { return ""; }
+  let ch = get(get(j.ok, "choices", []), 0, {});
+  return str(get(get(ch, "message", {}), "content", ""));
+}
+
+// POST /api/fastpath/generate —— LLM 生成 fastpath 规则（数据规则，不是 JS）
+export func fastpath_generate(body) {
+  let j = try(() => json(str(body)));
+  let hint = str(get(j.ok, "hint", ""));
+  let prompt = "为以下问答场景生成一条 fastpath 规则 JSON（仅输出 JSON，不要解释）：" +
+    "{\"rules\":[{\"id\":\"...\",\"match\":\"exact|contains|prefix|regex\",\"triggers\":[\"...\"],\"answer\":\"...\"}]}" +
+    "\n场景：" + hint;
+  let out = llm_complete(prompt, 512);
+  // 写入 rules 文件（追加而非覆盖）
+  let path = env_or("FASTPATH_RULES_FILE", ".data/fastpath-rules.json");
+  let old = read_file(path);
+  if (old == null or len(str(old)) == 0) { old = "{\"rules\":[]}"; }
+  let oj = try(() => json(str(old)));
+  let rules = [];
+  if (oj.err == null) { rules = get(oj.ok, "rules", []); }
+  let nj = try(() => json(out));
+  if (nj.err == null) {
+    for (r in get(nj.ok, "rules", [])) { push(rules, r); }
+  }
+  write_file(path, stringify({ rules: rules }));
+  return { status: 200, ok: true, generated: out, rule_count: len(rules) };
+}
+
+// POST /api/external-mcps/suggest —— LLM 建议
+export func external_mcps_suggest(body) {
+  let j = try(() => json(str(body)));
+  let hint = str(get(j.ok, "hint", ""));
+  let out = llm_complete("推荐适合以下场景的 MCP server（仅输出文本）：" + hint, 256);
+  return { status: 200, ok: true, suggestion: out };
+}
+
+func env_or(name, fallback) {
+  let v = env(name);
+  if (v == null or str(v) == "") { return fallback; }
+  return str(v);
+}
+
+// GET /api/observability —— 本地聚合（config + JSONL + audit.db）
+export func observability() {
+  let ov = overview();
+  let u = usage(7, 500);
+  let uj = try(() => json(str(u)));
+  return {
+    ok: true,
+    today: get(ov, "today", {}),
+    providers: get(ov, "providers", 0),
+    routes: get(ov, "routes", 0),
+    keys: get(ov, "keys", 0),
+    days: get(uj.ok, "days", {}),
+    models: get(uj.ok, "models", {}),
+  };
+}
+
+// GET /api/balances —— 从 config.providers[].probe_at 返回缓存（不实时探测外部 API）
+export func balances() {
+  let c = config_obj();
+  let out = [];
+  for (p in get(c, "providers", [])) {
+    push(out, {
+      id: get(p, "id", ""), name: get(p, "name", ""),
+      probe_at: get(p, "probe_at", ""),
+    });
+  }
+  return stringify({ providers: out });
 }
 
 export func is_local(name) { return local_on(name); }

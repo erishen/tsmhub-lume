@@ -1,0 +1,23 @@
+# 干净重建：从 1 层的 lume-bin:0.14.2 提取二进制，装运行时依赖，
+# 一次性 COPY 全部最新 .lume 源码（避免旧 cutover 累积 129 层触发 max depth）。
+FROM alpine:3.20 AS runtime
+RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
+ && apk add --no-cache curl sqlite-libs
+COPY --from=lume-bin:0.14.2 /usr/local/bin/lume /usr/local/bin/lume
+COPY lume-0.15.0-arm64 /usr/local/bin/lume
+RUN chmod 755 /usr/local/bin/lume \
+ && addgroup -S -g 10001 lume \
+ && adduser -S -D -H -u 10001 -G lume lume \
+ && mkdir -p /app/www /app/.data
+WORKDIR /app
+COPY www/ ./www/
+COPY tsmhub_lume.lume ./
+COPY src ./src
+COPY vendor/lume-core ./vendor/lume-core
+RUN chown -R 10001:10001 /app
+ENV LUME_BIND=0.0.0.0 LUME_PORT=18108 TSM_BASE=http://tsm-hub:9070 TSM_WRITE_GATE=off
+USER 10001
+EXPOSE 18108
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:18108/api/health >/dev/null || exit 1
+CMD ["/usr/local/bin/lume", "tsmhub_lume.lume"]
