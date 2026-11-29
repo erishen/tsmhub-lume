@@ -20,6 +20,7 @@ import "billing.lume" as billing;
 import "fastpath.lume" as fastpath;
 import "admin.lume" as admin;
 import "router.lume" as router;
+import "health.lume" as hmod;
 import "telemetry.lume" as telemetry;
 import "routes_data.lume" as data;
 
@@ -514,13 +515,19 @@ export func overview() {
     let au = try(() => json(admin.audit_logs(6)));
     let logs = [];
     if (au.err == null) { logs = get(au.ok, "logs", []); }
+    let us = try(() => json(admin.usage(90, 1)));
+    let total = {};
+    if (us.err == null) { total = get(us.ok, "models", {}); }
+    let cw = try(() => json(admin.cost_warnings()));
+    let warnings = [];
+    if (cw.err == null) { warnings = get(cw.ok, "warnings", []); }
     return {
       ok: true, upstream: base(),
       providers: int(get(ov, "providers", 0)), healthy: int(get(ov, "healthy", 0)),
       routes: int(get(ov, "routes", 0)), keys: int(get(ov, "keys", 0)),
       requests_total: int(get(get(ov, "today", {}), "requests", 0)),
-      today: get(ov, "today", {}), total: {}, warnings: [],
-      providers_health: [], recent_logs: logs,
+      today: get(ov, "today", {}), total: total, warnings: warnings,
+      providers_health: hmod.snapshot(), recent_logs: logs,
       errors: { overview: "", warnings: "", health: "", audit: "" },
     };
   }
