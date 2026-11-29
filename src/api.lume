@@ -55,10 +55,13 @@ func self_route_selected(mode, key_prefix, ob) {
   // 比例：LUME_SELF_ROUTE_PCT=0-100（对 key 前缀做简单 hash）
   let pct = int(env_or("LUME_SELF_ROUTE_PCT", "0"));
   if (pct <= 0) { return false; }
+  // ⚠️ 不要用 int(str(char)) 做逐字符 hash：Lume 的 int("a") 返回 0，
+  //    会导致所有 key 都 hash 到 0 → PCT=10 实际切 100%。
+  //    改用 sha256 + regex 提取数字串，分布均匀（实测 0-99 散开）。
+  let dig = sha256(key_prefix);
   let h = 0;
-  let kp = key_prefix;
-  for (i in range(len(kp))) { h = (h * 31 + int(str(get(split(kp, ""), i, "0")))) % 100000; }
-  return (h % 100 < pct);
+  for (m in regex("[0-9]+", dig)) { h = (h + int(get(m, "text", "0"))) % 100; }
+  return (h < pct);
 }
 
 func openai_envelope(ob, content, finish, usage, method) {
