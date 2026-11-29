@@ -19,6 +19,7 @@ import "shadow.lume" as shadow;
 import "billing.lume" as billing;
 import "fastpath.lume" as fastpath;
 import "router.lume" as router;
+import "routes_data.lume" as data;
 
 // tsm-hub 内部入口凭据：上游开启 BillingAuthority=lume 后，Lume 转发 /v1/*
 // 注入此头，tsm-hub 用常量时间比较识别为「已由 Lume 鉴权」，跳过 per-key 校验。
@@ -418,20 +419,37 @@ export func chat(body) {
   return { status: 200, body: get(r, "data") };
 }
 
-// 健康检查：公开的 /healthz + 需要口令的 /api/admin/health。
+// 健康检查：只探测上游 /healthz（轻量公开端点），不再调 /api/admin/health。
+// provider 清单与健康来自 Lume 本地（routes_data + lume_health），减少 30s 轮询
+// 对 tsm-hub admin 的持续依赖。admin 健康仍可在 /api/observability 按需获取。
 export func health() {
   let hz = fetch_json("GET", "/healthz", null, false);
-  let adm = fetch_json("GET", "/api/admin/health", null, false);
-  let providers = get(data_of(adm), "providers", []);
+  let provs = data.providers();
+  let total = len(keys(provs));
+  let enabled = 0;
+  for (k in keys(provs)) {
+    if (bool(get(get(provs, k, {}), "enabled", false))) { enabled = enabled + 1; }
+  }
+  let local_health = 0;
+  if (table_ok()) {
+    let rows = sql_query(".data/edge.db", "select count(*) n from lume_health");
+    if (len(rows) > 0) { local_health = int(get(rows[0], "n", 0)); }
+  }
   return {
-    ok: get(hz, "ok", false) and get(adm, "ok", false),
+    ok: get(hz, "ok", false),
     service: "tsmhub-lume",
     upstream: base(),
     healthz_status: int(get(hz, "status", 0)),
-    upstream_status: int(get(adm, "status", 0)),
-    providers: len(providers),
-    error: str(get(adm, "err", "")),
+    providers_total: total,
+    providers_enabled: enabled,
+    providers_observed: local_health,
+    error: str(get(hz, "err", "")),
   };
+}
+
+func table_ok() {
+  let rows = sql_query(".data/edge.db", "select name from sqlite_master where type='table' and name='lume_health'");
+  return (len(rows) > 0);
 }
 
 // 首屏聚合：一次取齐概览 / 成本告警 / Provider 健康 / 最近审计。
