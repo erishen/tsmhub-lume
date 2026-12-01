@@ -103,11 +103,25 @@ func parse_stream(acc, proto) {
            usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct } };
 }
 
+// 不能 import api.lume（api 已 import shadow，循环引用）。这里复制同一段
+// spool-body 读取逻辑：>64 KiB 的请求体在 req.body 里是 null，只读它会让
+// 影子比对在大 prompt 上静默跳过，比对结论失真。
+func shadow_req_body(req) {
+  let b = get(req, "body", null);
+  if (b != null and len(str(b)) > 0) { return str(b); }
+  let p = get(req, "body_temp_path", null);
+  if (p != null and len(str(p)) > 0) {
+    let r = try(() => read_file(str(p)));
+    if (get(r, "err", null) == null) { return str(get(r, "ok", "")); }
+  }
+  return null;
+}
+
 // 同步发起影子请求，把中性响应结构放进 st（每请求独立 map）。
 // 注意：这会在主响应首字节前阻塞；影子默认关闭，生产零影响。
 export func prepare(req, st) {
   if (not enabled()) { return; }
-  let b = get(req, "body", null);
+  let b = shadow_req_body(req);
   if (b == null) { return; }
   let pj = try(() => json(str(b)));
   if (pj.err != null) { return; }
@@ -160,9 +174,10 @@ export func prepare(req, st) {
       put(rq, "body", stringify(rb.ok));
     }
   }
+  // 与自路由主路径对齐：默认 16 KiB / 30s 会截断长响应并使比对结果失真。
   let r = http_post(str(get(rq, "url", "")), {
     headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
-    timeout: 30, allow_private: true,
+    timeout: 300, max_bytes: 8 * 1024 * 1024, allow_private: true,
   });
   let code = int(get(r, "status", 0));
   if (code < 200 or code >= 300) {

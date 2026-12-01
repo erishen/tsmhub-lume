@@ -40,7 +40,7 @@ $(LUME_LINUX_TGZ):
 	@echo "$(LUME_SHA256)  $@" | \
 	  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi
 
-.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local run dev stop smoke clean logs-clean docker docker-logs docker-down
+.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down
 
 vendor:
 	@bash scripts/vendor_lume.sh
@@ -91,6 +91,10 @@ stop:
 
 smoke:
 	@bash scripts/smoke.sh http://127.0.0.1:$(PORT)
+
+# 运行时回归：>64 KiB 请求体（agent-httpd spool 路径）必须能正常路由。
+test-large-body:
+	@bash scripts/test_large_body.sh http://127.0.0.1:19070
 
 # 容器：http://127.0.0.1:19070（容器内 9070，并挂 tsm-hub 网络 alias）。
 docker: $(LUME_LINUX_TGZ)

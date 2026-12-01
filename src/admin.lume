@@ -691,7 +691,9 @@ export func probe_providers(body) {
       if (substr(key, 0, 4) == "env:") { key = str(env(substr(key, 4, len(key) - 4))); }
       let hdrs = { Accept: "application/json" };
       if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
-      let r = http_get_retry(host_root(adhoc) + "/models", { headers: hdrs, timeout: 15, allow_private: true });
+      // /v1/models 目录（尤其 openrouter）可超 16 KiB；http_get 默认
+      // max_bytes=16KiB 会截断 JSON，json() 解析失败后静默返回空 models 列表。
+      let r = http_get_retry(host_root(adhoc) + "/models", { headers: hdrs, timeout: 15, max_bytes: 1048576, allow_private: true });
       let code = int(get(r, "status", 0));
       let models = [];
       if (code >= 200 and code < 300) {
@@ -724,7 +726,7 @@ export func probe_providers(body) {
     if (len(base) == 0) { put(statuses, pid, "no base_url"); continue; }
     let hdrs = { "Accept": "application/json" };
     if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
-    let r = http_get_retry(base + "/models", { headers: hdrs, timeout: 15, allow_private: true });
+    let r = http_get_retry(base + "/models", { headers: hdrs, timeout: 15, max_bytes: 1048576, allow_private: true });
     let code = int(get(r, "status", 0));
     if (code >= 200 and code < 300) { put(statuses, pid, "ok"); }
     else { put(statuses, pid, "http " + str(code)); }
