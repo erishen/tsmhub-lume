@@ -112,6 +112,10 @@ services:
       LLM_API_KEY: ${TSM_CLIENT_KEY:-}
       LUME_BIND: 0.0.0.0
       LUME_PORT: "9070"
+      # 非流式 /v1 长请求（PSE 周报等）会独占 worker 数分钟；2 个并发就打满
+      # 默认池并让客户端收到空的断连响应。网关框架自带 elastic burst（上限 4），
+      # 这里把基线设为 4，避免长任务与控制台/健康探测互相饿死。
+      LUME_WORKERS: ${LUME_WORKERS:-4}
     volumes:
       # 可写：router 同步 MCP 目录缓存到 .data/mcp-servers-router.json；
       # admin.token 仍是 0600，仅容器用户可读。

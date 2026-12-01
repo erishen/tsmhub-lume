@@ -87,6 +87,21 @@ func self_route_selected(mode, key_prefix, ob) {
   return (h < pct);
 }
 
+// agent-httpd 把超过 64 KiB 的请求体 spool 到临时文件：此时 req.body 为 null，
+// req.body_temp_path 指向文件。PSE 的投资周报 prompt 很容易超过 64 KiB；若只看
+// req.body，会把大请求当成空体 → try_self_route 解析失败 → 502 upstream_exhausted。
+// 两条路径都读，返回 null 表示确实没有 body。
+export func req_body(req) {
+  let b = get(req, "body", null);
+  if (b != null and len(str(b)) > 0) { return str(b); }
+  let p = get(req, "body_temp_path", null);
+  if (p != null and len(str(p)) > 0) {
+    let r = try(() => read_file(str(p)));
+    if (get(r, "err", null) == null) { return str(get(r, "ok", "")); }
+  }
+  return null;
+}
+
 func openai_envelope(ob, content, finish, usage, method) {
   return {
     id: method + "-" + str(now()),
@@ -366,7 +381,7 @@ export func client_stream(method, req) {
         body: stringify({ error: "invalid_api_key", error_type: "authentication_error" }) };
     }
   }
-  let b = get(req, "body", null);
+  let b = req_body(req);
   // 每请求独立的观测状态。闭包捕获 st（map 引用）——Lume 闭包不捕获外层
   // let 绑定，所以必须用 map 原地 put 才能跨块累积（见 poc/on-chunk-test.lume）。
   // key 只记前缀，不把明文凭据写进库。

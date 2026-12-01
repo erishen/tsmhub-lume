@@ -30,6 +30,11 @@ let lc_bind = env("LUME_BIND");
 if (lc_bind == null) { lc_bind = "127.0.0.1"; }
 let lc_port = env("LUME_PORT");
 if (lc_port == null) { lc_port = "8097"; }
+// 非流式 /v1 调用会占住一个 worker 直到上游返回（最长 300s）。
+// 两个并发长请求 + 管理面探测就能把默认的 2 worker 打满，表现为客户端
+// "Server disconnected without sending a response"。允许部署侧调高。
+let lc_workers = env("LUME_WORKERS");
+if (lc_workers == null or int(str(lc_workers)) <= 0) { lc_workers = "2"; }
 
 // compose 的 ${HTPASSWD_FILE:-} 在未配置时传空串；框架会把 "" 当成「要加载
 // 但打不开」而拒绝启动。空串必须规范成 null（= 不启用认证）。
@@ -40,7 +45,7 @@ if (auth_file != null) {
 
 server {
   port = int(lc_port);
-  workers = 2;
+  workers = int(str(lc_workers));
   bind = str(lc_bind);
   docroot = "./www";
   spa = true;                       // history 路由：GET + 静态 404 → www/index.html
@@ -92,8 +97,9 @@ func seg(v) {
 }
 
 // 转发请求体；空体补 "{}"，tsm-hub 的 handler 都接受可空 body。
+// 大于 64 KiB 的 body 已被 agent-httpd spool 到磁盘，必须走 api.req_body。
 func body_of(req) {
-  let b = get(req, "body", null);
+  let b = api.req_body(req);
   if (b == null) { return "{}"; }
   let s = str(b);
   if (len(s) == 0) { return "{}"; }
@@ -608,9 +614,14 @@ get "/peer/tools", (req) => {
 };
 
 post "/peer/invoke", (req) => {
-  let v = peer.verify_post(req);   // body 原文参与签名，不重序列化
+  // 大 body 被 agent-httpd spool 后 req.body 为 null，verify_post 会按空体
+  // 验签 → 合法的大请求被误判 bad signature。先用 api.req_body 取原文，
+  // 再按 peer.verify_post 的 scope 格式显式验签（body 原文参与签名，不重序列化）。
+  let rb = api.req_body(req);
+  let body = rb == null ? "{}" : str(rb);
+  let v = peer.verify(req, "POST", "POST " + peer.path_only(req.path) + "\n" + body);
   if (!bool(get(v, "ok", false))) { return peer_deny(v); }
-  return admin.invoke_tool(str(get(req, "body", "{}")));
+  return admin.invoke_tool(body);
 };
 
 post "/peer/relay", (req) => {
@@ -641,7 +652,9 @@ post "/api/edge/fastpath/rules", (req) => {
   if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
   let g = guard.check(req, "execute");
   if (!get(g, "allowed", false)) { return deny(g); }
-  let body = str(get(req, "body", ""));
+  // 规则集超过 64 KiB 时 req.body 为 null（agent-httpd spool），必须读临时文件。
+  let rb = api.req_body(req);
+  let body = rb == null ? "" : str(rb);
   let j = try(() => json(body));
   if (j.err != null) {
     return { status: 400, type: "application/json",
@@ -720,9 +733,11 @@ tool "execute_code", "在 Docker 沙箱中执行代码（python/javascript/shell
     jsonrpc: "2.0", id: 1, method: "tools/call",
     params: { name: "execute_code", arguments: arg },
   };
+  // 沙箱工具输出（构建日志、大文件摘要）可超 http_post 默认 16 KiB；截断后
+  // json() 解析失败会被误报成 "sandbox bad response"，调用方以为工具本身坏了。
   let r = http_post(str(sandbox_mcp) + "/mcp", {
     headers: { "Content-Type": "application/json", "Accept": "application/json" },
-    body: stringify(rq), timeout: 120, allow_private: true,
+    body: stringify(rq), timeout: 120, max_bytes: 1048576, allow_private: true,
   });
   let code = int(get(r, "status", 0));
   if (code == 0) { return "error: sandbox unreachable"; }

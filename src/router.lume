@@ -247,9 +247,15 @@ export func call_failover(ob, model) { return call_failover_with(cfg(), ob, mode
 // 同步调用（影子验证用非流式）：返回 {status, body, model, provider_id}
 func call_once(ob, target) {
   let rq = to_request(ob, target);
+  // PSE 的 Planner prompt 上万 token + 工具定义，deepseek 推理常在 30s 以上
+  // 才返回首字节；这里原来写死 30 会让网关回一个空 body 的 200，openai SDK
+  // 解析成 JSONDecodeError，整条流水线白跑。与流式/透传路径统一到 300s。
+  // http_post 默认 max_bytes=16KiB：PSE Specialist 的完整周报轻松超过这个
+  // 长度，响应被截在 JSON 字符串中间，openai SDK 抛 Unterminated string。
+  // 与 upstream_v1 的宽松上限对齐（上限本身由 Lume 封顶在 8MiB）。
   let r = http_post(str(get(rq, "url", "")), {
     headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
-    timeout: 30, allow_private: true,
+    timeout: 300, max_bytes: 8 * 1024 * 1024, allow_private: true,
   });
   return {
     status: int(get(r, "status", 0)),
