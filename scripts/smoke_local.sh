@@ -12,7 +12,11 @@ LUME="$ROOT/vendor/lume/bin/lume"
 ENTRY="$ROOT/tsmhub_lume.lume"
 PORT="${PORT:-8098}"
 LOG="$(mktemp)"
-trap 'rm -f "$LOG"' EXIT
+# EDGE_DB 默认落在 .data/edge.db，干净 checkout（CI）里没有这个目录，
+# 实例会在启动时因 sql_write 打不开库而退出。给冒烟一个临时库，顺带
+# 保证测试不往工作树里写审计数据。
+DATA_DIR="$(mktemp -d)"
+trap 'rm -f "$LOG"; rm -rf "$DATA_DIR"' EXIT
 
 [ -x "$LUME" ] || { echo "✗ 缺少 $LUME（先跑 make vendor）" >&2; exit 1; }
 [ -f "$ENTRY" ] || { echo "✗ 缺少 $ENTRY" >&2; exit 1; }
@@ -23,9 +27,9 @@ while lsof -ti tcp:"$PORT" >/dev/null 2>&1; do
 done
 
 echo "▶ 起临时实例 127.0.0.1:$PORT …"
-LUME_PORT="$PORT" "$LUME" "$ENTRY" >"$LOG" 2>&1 &
+EDGE_DB="$DATA_DIR/edge.db" LUME_PORT="$PORT" "$LUME" "$ENTRY" >"$LOG" 2>&1 &
 PID=$!
-trap 'kill "$PID" 2>/dev/null || true; rm -f "$LOG"' EXIT
+trap 'kill "$PID" 2>/dev/null || true; rm -f "$LOG"; rm -rf "$DATA_DIR"' EXIT
 
 # 等就绪（最多 ~6s）。
 ready=0
@@ -49,6 +53,7 @@ kill "$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true
 trap - EXIT
 rm -f "$LOG"
+rm -rf "$DATA_DIR"
 
 if [ "$RC" = "0" ]; then
   echo "✓ 自包含冒烟通过（127.0.0.1:$PORT 已清理）"
