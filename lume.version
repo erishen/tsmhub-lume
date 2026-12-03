@@ -4,11 +4,10 @@
 # lume-core 最新 release 仍是 v0.14.1，切勿假设两者同步（否则 CI release 下载 404）。
 # 升级时改这里三行，然后删除 vendor/lume/lume-linux-x64-static.tar.gz 重跑 make docker。
 #
-# ⚠️ 2026-11-28 起生产分叉：容器实际使用仓库内 `lume-0.15.0-arm64`（由本仓
-# Dockerfile.cutover + work/lume/lume 工作树编译，含 on_chunk/hex_decode 框架改动），
-# 而非下方 release tarball。官方 v0.15.0 release 不含这些改动，因此**不要**把
-# LUME_VERSION 改成 v0.15.0 —— 那会让 CI 退回无改动的官方二进制。
-# 下方版本仅用于 make vendor / CI 的 release 下载路径，待改动发布到官方 release 后统一。
-LUME_VERSION=v0.14.2
-LUME_SHA256=8da8cb7e307b303e490eb80ad92800b6362418bb882824b74c6939f0672fd3b0
-LUME_CORE_TAG=v0.14.1
+# 2026-12-03：官方 v0.15.1 已收录 on_chunk 流拦截与 hex_decode 内建（此前只在
+# 本地工作树编译的 lume-0.15.0-arm64 里有，故 CI 长期卡在 --check）。现网容器
+# 仍跑 `lume-0.15.0-arm64`（Dockerfile.cutover），cutover 后可统一到本 pin。
+# LUME_CORE_TAG 指 lume-core 的 release tag（与 lume 版本号不同步，取最新发布）。
+LUME_VERSION=v0.15.1
+LUME_SHA256=532085503a7a01c750a3d9d4a2c9fae33bea4373c7f81e48338951543f365dcc
+LUME_CORE_TAG=v0.15.0

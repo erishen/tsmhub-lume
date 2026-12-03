@@ -83,7 +83,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: 构建 lume-bin 基础镜像（Dockerfile.clean 依赖）
-        run: docker build --target lume-bin -t lume-bin:0.14.2 --build-arg LUME_SHA256=$LUME_SHA256 .
+        run: docker build --target lume-bin -t lume-bin:0.15.1 --build-arg LUME_SHA256=$LUME_SHA256 .
 
       - name: 构建并冒烟生产同款镜像（Dockerfile.clean）
         run: |
