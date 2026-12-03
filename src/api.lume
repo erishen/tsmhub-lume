@@ -488,6 +488,14 @@ export func chat(body) {
 // 健康检查：tsm-hub 已下线，进程活着即健康；provider 数据来自本地。
 // provider 清单与健康来自 Lume 本地（routes_data + lume_health），减少 30s 轮询
 // 对 tsm-hub admin 的持续依赖。admin 健康仍可在 /api/observability 按需获取。
+// 审计库路径：与 edge/health/metrics 的 EDGE_DB 保持同一覆盖口径。
+// 干净 checkout（CI 冒烟）里没有 .data/，写死路径会让 /api/health 直接 500。
+func db_path() {
+  let p = env("EDGE_DB");
+  if (p == null or str(p) == "") { return ".data/edge.db"; }
+  return str(p);
+}
+
 export func health() {
   // tsm-hub 已下线：不再探测上游 /healthz，进程活着即 ok
   let provs = data.providers();
@@ -498,7 +506,7 @@ export func health() {
   }
   let local_health = 0;
   if (table_ok()) {
-    let rows = sql_query(".data/edge.db", "select count(*) n from lume_health");
+    let rows = sql_query(db_path(), "select count(*) n from lume_health");
     if (len(rows) > 0) { local_health = int(get(rows[0], "n", 0)); }
   }
   return {
@@ -515,7 +523,7 @@ export func health() {
 }
 
 func table_ok() {
-  let rows = sql_query(".data/edge.db", "select name from sqlite_master where type='table' and name='lume_health'");
+  let rows = sql_query(db_path(), "select name from sqlite_master where type='table' and name='lume_health'");
   return (len(rows) > 0);
 }
 
