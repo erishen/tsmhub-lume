@@ -199,6 +199,13 @@ func observe_stream_chunk(st, chunk) {
   billing.observe_chunk(st, chunk);
 }
 
+// 非流式/工具轮次的观测同样只是旁路：SQLite 写失败不能让已经成功的上游
+// 响应变成 500，也不能把工具回复丢掉。
+func observe_completion(st, model, raw) {
+  edge.observe_json(str(get(st, "key_prefix", "")), str(model), str(raw));
+  billing.observe_chunk(st, str(raw));
+}
+
 func try_self_route(mode, key_prefix, body, st) {
   if (body == null) { return null; }
   let pj = try(() => json(str(body)));
@@ -234,8 +241,7 @@ func try_self_route(mode, key_prefix, body, st) {
       let code = int(get(rr, "status", 0));
       if (code >= 200 and code < 300) {
         let raw = str(get(rr, "body", ""));
-        edge.observe_json(str(get(st, "key_prefix", "")), str(get(ob, "model", "")), raw);
-        billing.observe_chunk(st, raw);
+        let ignored_obs = try(() => observe_completion(st, str(get(ob, "model", "")), raw));
         put(st, "self_provider", str(get(rr, "provider_id", "")));
         let sse = sse_from_completion(ob, raw);
         if (sse != null) { return sse; }
@@ -279,9 +285,9 @@ func try_self_route(mode, key_prefix, body, st) {
   let code = int(get(rr, "status", 0));
   if (code < 200 or code >= 300) { return null; }   // 失败回落 tsm-hub
 
-  // 自路由成功：补观测/计费（body 为完整 JSON，extract_usage 可直接解析）
-  edge.observe_json(str(get(st, "key_prefix", "")), str(get(ob, "model", "")), str(get(rr, "body", "")));
-  billing.observe_chunk(st, str(get(rr, "body", "")));
+  // 自路由成功：补观测/计费（body 为完整 JSON，extract_usage 可直接解析）。
+  // 观测失败不能改写已经拿到的上游响应。
+  let ignored_obs = try(() => observe_completion(st, str(get(ob, "model", "")), str(get(rr, "body", ""))));
   put(st, "self_provider", str(get(rr, "provider_id", "")));
   return { status: code, type: "application/json", body: str(get(rr, "body", "")) };
 }
