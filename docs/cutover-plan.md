@@ -300,8 +300,9 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > 请求/路由错误直接透传；全部候选失败写 502 JSON，避免客户端收到空 200 流。
 > 与 tsm-hub 语义一致的部分是"写头后不重试"；首帧前的 failover 现在由 Lume 自己做。
 > 验证：mock 主候选 429 → 备候选 200；3 次 429 后主候选熔断，第 4 次不再打主候选；
-> 两候选全 429 → 502 `upstream_exhausted`。回归脚本 `scripts/test_stream_failover.sh`
-> （`make test-stream-failover`，已纳入 `test-local`）覆盖这三条；旧版 lume 无
+> 两候选全 429 → 502 `upstream_exhausted`；401 也切备候选，400/404 直接透传；
+> 连接失败切备候选，全部连接失败 502。回归脚本 `scripts/test_stream_failover.sh`
+> （`make test-stream-failover`，已纳入 `test-local`）覆盖这些分支；旧版 lume 无
 > `targets/on_attempt` 时自动 SKIP。`api.lume` 同时保留单 url 字段，保证旧版
 > lume 走首候选不 500（但不会 failover）。仓库自带静态 `lume-0.15.3-amd64`，
 > Linux x86 的 `make vendor` / CI 优先用它，因此 CI 也能实跑 failover，而不再

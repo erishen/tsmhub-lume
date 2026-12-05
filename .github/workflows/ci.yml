@@ -47,6 +47,9 @@ jobs:
       - name: 同步 lume 二进制 + lume-core（Linux x86 用仓库 0.15.3）
         run: make vendor
 
+      - name: 校验流式 failover 运行时（禁止静默退回 0.15.1）
+        run: test "$(vendor/lume/bin/lume --version | head -1)" = "lume 0.15.3"
+
       - name: sandbox-proxy 单元测试
         run: make sandbox-proxy-test
 
