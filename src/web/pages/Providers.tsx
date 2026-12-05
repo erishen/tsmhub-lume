@@ -10,7 +10,9 @@ export function ProvidersPage({ role }: { role: string }) {
   const act = useAction(role)
   const [form, setForm] = useState(false)
   const [probe, setProbe] = useState('')
+  const [editing, setEditing] = useState('')
   const [f, setF] = useState({
+    id: '',
     name: '',
     base_url: '',
     api_key: '',
@@ -26,28 +28,51 @@ export function ProvidersPage({ role }: { role: string }) {
   if (error) return <ErrorBox error={error} onRetry={reload} />
   const rows = arr(data, 'providers')
 
+  const resetForm = () => {
+    setEditing('')
+    setProbe('')
+    setF({ id: '', name: '', base_url: '', api_key: '', protocol: 'openai', models: '', weight: '1', priority: '1' })
+  }
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
+    const body: Record<string, unknown> = {
+      name: f.name.trim(),
+      base_url: f.base_url.trim(),
+      protocol: f.protocol,
+      models: splitList(f.models),
+      weight: num(f.weight, 1),
+      priority: num(f.priority, 1),
+    }
+    if (f.id.trim()) body.id = f.id.trim()
+    // 编辑时留空表示沿用旧 key，绝不把列表里脱敏后的值写回去。
+    if (f.api_key.trim()) body.api_key = f.api_key.trim()
+    if (!editing) body.enabled = true
     act.run(
-      () =>
-        API.createProvider(
-          {
-            name: f.name,
-            base_url: f.base_url,
-            api_key: f.api_key,
-            protocol: f.protocol,
-            models: splitList(f.models),
-            weight: num(f.weight, 1),
-            priority: num(f.priority, 1),
-            enabled: true,
-          },
-          role,
-        ),
+      () => API.createProvider(body, role),
       () => {
         setForm(false)
+        resetForm()
         reload()
       },
     )
+  }
+
+  const startEdit = (r: any) => {
+    const id = String(g(r, 'id', ''))
+    setEditing(id)
+    setProbe('')
+    setF({
+      id,
+      name: String(g(r, 'name', '')),
+      base_url: String(g(r, 'base_url', '')),
+      api_key: '',
+      protocol: String(g(r, 'protocol', 'openai')),
+      models: arr(r, 'models').join(', '),
+      weight: String(g(r, 'weight', 1)),
+      priority: String(g(r, 'priority', 1)),
+    })
+    setForm(true)
   }
 
   return (
@@ -55,7 +80,18 @@ export function ProvidersPage({ role }: { role: string }) {
       <Panel
         title={`上游 Providers (${rows.length})`}
         extra={
-          <button className="btn" onClick={() => setForm(!form)}>
+          <button
+            className="btn"
+            onClick={() => {
+              if (form) {
+                setForm(false)
+                resetForm()
+              } else {
+                resetForm()
+                setForm(true)
+              }
+            }}
+          >
             {form ? '取消' : '+ 新增'}
           </button>
         }
@@ -64,8 +100,9 @@ export function ProvidersPage({ role }: { role: string }) {
         {form && (
           <form className="form" onSubmit={submit}>
             <label>名称<input value={f.name} onChange={set('name')} required placeholder="my-provider" /></label>
+            <label>ID<input value={f.id} onChange={set('id')} readOnly={!!editing} placeholder="留空则用名称" /></label>
             <label>Base URL<input value={f.base_url} onChange={set('base_url')} required placeholder="https://api.example.com/v1" /></label>
-            <label>API Key<input value={f.api_key} onChange={set('api_key')} placeholder="sk-… 或 env:VAR" /></label>
+            <label>API Key<input value={f.api_key} onChange={set('api_key')} placeholder={editing ? '留空则沿用已保存的 key' : 'sk-… 或 env:VAR'} /></label>
             <label>协议
               <select value={f.protocol} onChange={set('protocol')}>
                 {['openai', 'anthropic', 'azure', 'gemini', 'bedrock', 'sagemaker', 'cohere', 'mistral', 'huggingface', 'replicate', 'together', 'fireworks', 'groq'].map((p) => (
@@ -94,7 +131,9 @@ export function ProvidersPage({ role }: { role: string }) {
               >
                 探测模型
               </button>
-              <button className="btn primary" disabled={act.busy} type="submit">保存</button>
+              <button className="btn primary" disabled={act.busy} type="submit">
+                {editing ? '保存修改' : '保存'}
+              </button>
             </div>
             {probe && <div className={probe.startsWith('探测失败') ? 'notice err' : 'notice ok'}>{probe}</div>}
           </form>
@@ -110,16 +149,21 @@ export function ProvidersPage({ role }: { role: string }) {
             {
               title: '操作',
               render: (r) => (
-                <button
-                  className="btn danger sm"
-                  disabled={act.busy}
-                  onClick={() => {
-                    if (window.confirm(`删除 Provider ${g(r, 'id')}？此操作不可逆。`))
-                      act.run(() => API.deleteProvider(String(g(r, 'id')), role), reload)
-                  }}
-                >
-                  删除
-                </button>
+                <div className="row-actions">
+                  <button className="btn sm" disabled={act.busy} onClick={() => startEdit(r)}>
+                    编辑
+                  </button>
+                  <button
+                    className="btn danger sm"
+                    disabled={act.busy}
+                    onClick={() => {
+                      if (window.confirm(`删除 Provider ${g(r, 'id')}？此操作不可逆。`))
+                        act.run(() => API.deleteProvider(String(g(r, 'id')), role), reload)
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
               ),
             },
           ]}

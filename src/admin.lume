@@ -670,7 +670,8 @@ export func set_provider(body) {
       found = true; break;
     }
   }
-  if (!found) { push(ps, j.ok); }
+  // 新对象必须落 id，否则控制台新增出来的 provider 没有 id，路由/删除都对不上。
+  if (!found) { put(j.ok, "id", id); push(ps, j.ok); }
   put(c, "providers", ps); save_config(c);
   audit_write("upsert", "provider", id, "");
   return { status: 200, ok: true, id: id };
