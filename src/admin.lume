@@ -993,11 +993,10 @@ export func key_allows(auth, model) {
   if (k == null or !bool(get(k, "enabled", false))) { return false; }
   // models 白名单（空 = 不限）
   let ms = get(k, "models", []);
-  if (len(ms) > 0 and len(str(model)) > 0) {
-    for (m in ms) { if (str(m) == str(model)) { return true; } }
-    return false;
-  }
-  return true;
+  if (len(ms) == 0) { return true; }
+  // 空 model 表示 auto 选路，属于绕过白名单，必须拒绝。
+  for (m in ms) { if (str(m) == str(model)) { return true; } }
+  return false;
 }
 
 // ---- 真正无本地等价状态的端点 ----
