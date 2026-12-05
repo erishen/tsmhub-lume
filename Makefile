@@ -33,7 +33,7 @@ LUME_LINUX_TGZ := vendor/lume/lume-linux-x64-static.tar.gz
 
 # Dockerfile.clean 的 lume 二进制来源（只作 COPY 源）。
 # 官方 tarball 是 linux-x64-static，arm64 本机无法执行，因此 arm64 用本地
-# 编译的 0.15.0 打一个诚实的基础镜像（运行时由 Dockerfile.clean 覆盖）。
+# 编译的 0.15.3 打一个诚实的基础镜像（运行时由 Dockerfile.clean 覆盖）。
 ARCH := $(shell uname -m)
 ifeq ($(ARCH),arm64)
 LUME_BIN_IMAGE ?= lume-bin:0.15.3-arm64
