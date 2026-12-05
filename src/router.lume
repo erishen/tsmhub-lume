@@ -9,6 +9,7 @@
 import "routes_data.lume" as data;
 import "health.lume" as health;
 import "telemetry.lume" as telemetry;
+import "cfg_cache.lume" as cfg_cache;
 
 export func init_db() { health.init_db(); }
 
@@ -25,11 +26,10 @@ func env_num(name, fallback) {
 func cfg() {
   let root = env("TSM_HUB_DATA");
   if (root == null or str(root) == "") { root = "/app/tsmhub-data"; }
-  let raw = read_file(str(root) + "/config.json");
-  if (raw == null) { return null; }
-  let j = try(() => json(str(raw)));
-  if (j.err != null) { return null; }
-  return j.ok;
+  // 只读 + 按内容指纹缓存：/v1 每次请求都会走到这里，105 KB 配置
+  // 重复 json() 解析约 0.7 ms，缓存命中后只剩一次读取 + sha256（约 0.15 ms）。
+  // ⚠️ 返回的 map 为共享引用，只能读；hot loop 里打标记请先浅拷贝。
+  return cfg_cache.load(str(root) + "/config.json");
 }
 
 export func load_cfg() { return cfg(); }
@@ -95,7 +95,10 @@ func sort_by_effprio(pool) {
   let used = {};   // put() 只接受 map，索引转字符串作 key
   for (i in range(n)) {
     let best_i = -1;
-    let best_p = 999999;
+    // 熔断候选的 _effprio 就是 999999（见 ordered_targets_with 的 cooling 分支）；
+    // 初值若也用 999999，"全熔断挑一个探测" 会因严格小于比较永远选不出人，
+    // 空健康表（全新部署/首启）下所有请求直接 502。初值必须更大。
+    let best_p = 1000000;
     for (j in range(n)) {
       if (bool(get(used, str(j), false))) { continue; }
       let p = int(get(pool[j], "_effprio", 100));
@@ -105,6 +108,15 @@ func sort_by_effprio(pool) {
     put(used, str(best_i), true);
     push(out, pool[best_i]);
   }
+  return out;
+}
+
+// target map 来自配置（可能是 cfg_cache 的共享引用），打 _effprio 前必须浅拷贝，
+// 否则会把临时标记写回缓存、甚至被 save_config 序列化进 config.json。
+func mark_target(t, prio) {
+  let out = {};
+  for (k in keys(t)) { put(out, k, get(t, k, null)); }
+  put(out, "_effprio", prio);
   return out;
 }
 
@@ -122,14 +134,11 @@ export func ordered_targets_with(c, model) {
     let ok = hrow != null and bool(get(hrow, "_healthy", false));
     let half = hrow != null and bool(get(hrow, "_half", false));
     if (!ok) {
-      put(t, "_effprio", 999999);
-      push(cooling, t);
+      push(cooling, mark_target(t, 999999));
     } else if (half) {
-      put(t, "_effprio", p + penalty);
-      push(halfopen, t);
+      push(halfopen, mark_target(t, p + penalty));
     } else {
-      put(t, "_effprio", p);
-      push(healthy, t);
+      push(healthy, mark_target(t, p));
     }
   }
   let pool = [];
