@@ -28,7 +28,6 @@ const PRESETS = [
 ]
 
 export function PlaygroundPage({ meta }: { meta: Meta | null }) {
-  const { data: modelsData } = useLoad<any>(() => API.listModels())
   const { data: routesData } = useLoad<any>(() => API.listRoutes())
   const clientKey = !!meta?.playground?.client_key
 
@@ -47,17 +46,15 @@ export function PlaygroundPage({ meta }: { meta: Meta | null }) {
   const [copied, setCopied] = useState<number | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
-  // 模型候选：路由名（真正可调用的对外模型）+ 目录里的 provider model id。
-  // 留空 = auto，由服务端路由表选；旧页面硬编码的 smart/cheap 并不在路由表里。
+  // 模型候选只取路由表里的对外路由名：router 对未知 model 会回落到
+  // model="" 的默认路由（并替换成候选真实模型），填 provider model id
+  // 不会直连该模型，反而会静默走 auto，比不填更难排查。
   const modelOptions = useMemo(() => {
     const routes: string[] = arr(routesData, 'routes')
       .map((r: any) => String(g(r, 'model', '')))
       .filter(Boolean)
-    const ids: string[] = arr(modelsData, 'models')
-      .map((m: any) => String(typeof m === 'string' ? m : g(m, 'id', '')))
-      .filter(Boolean)
-    return Array.from(new Set<string>([...routes, ...ids])).sort()
-  }, [routesData, modelsData])
+    return Array.from(new Set<string>(routes)).sort()
+  }, [routesData])
 
   useEffect(() => {
     if (busy) bottomRef.current?.scrollIntoView?.({ block: 'end' })
@@ -176,7 +173,7 @@ export function PlaygroundPage({ meta }: { meta: Meta | null }) {
             list="model-list"
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="auto / chat / fast / provider-model-id"
+            placeholder="auto / chat / fast（路由名）"
           />
           <datalist id="model-list">
             {modelOptions.map((m) => <option key={m} value={m} />)}
