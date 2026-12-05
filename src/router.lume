@@ -59,6 +59,20 @@ func key_env_of(pv) {
   return str(get(pv, "key_env", ""));
 }
 
+// 控制台里直接粘贴的字面量 key 也要能用（不再只认 env: 引用）。
+// 返回的是明文，仅放在内存里的 target 上，不落盘、不打日志。
+func provider_key(pv) {
+  let v = str(get(pv, "api_key", ""));
+  if (substr(v, 0, 4) == "env:") {
+    let name = substr(v, 4, len(v) - 4);
+    if (len(name) == 0) { return ""; }
+    let k = env(name);
+    if (k == null) { return ""; }
+    return str(k);
+  }
+  return v;
+}
+
 // 测试/影子可覆盖 provider base（如指向 mock），生产留空用配置里的真实端点。
 func base_of(pv) {
   let override = env("LUME_ROUTER_BASE");
@@ -171,6 +185,7 @@ export func pick_with(c, model) {
     model: str(get(t, "model", "")),
     base: base_of(pv),
     key_env: key_env_of(pv),
+    key: provider_key(pv),
     priority: int(get(t, "priority", 100)),
   };
 }
@@ -218,13 +233,8 @@ func to_request_ex(ob, target, keep_stream) {
     base = substr(base, 0, len(base) - 1);
   }
   let hdrs = { "Content-Type": "application/json" };
-  let env_name = str(get(target, "key_env", ""));
-  if (len(env_name) > 0) {
-    let key = env(env_name);   // env: 引用，Lume 可直接读 TSM_HUB_KEY_*
-    if (key != null and len(str(key)) > 0) {
-      put(hdrs, "Authorization", "Bearer " + str(key));
-    }
-  }
+  let key = str(get(target, "key", ""));
+  if (len(key) > 0) { put(hdrs, "Authorization", "Bearer " + key); }
   return { url: base + "/chat/completions", headers: hdrs, body: stringify(body) };
 }
 
@@ -243,6 +253,7 @@ func resolve_of(c, t) {
     model: str(get(t, "model", "")),
     base: base_of(pv),
     key_env: key_env_of(pv),
+    key: provider_key(pv),
     priority: int(get(t, "priority", 100)),
   };
 }
