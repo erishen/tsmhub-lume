@@ -5,7 +5,8 @@
 #   make typecheck   tsc 前端类型检查
 #   make ui          esbuild 打包 React 控制台（→ www/app.js）
 #   make test        静态门禁 = check + typecheck + ui（无需运行环境）
-#   make test-local  静态门禁 + 起临时实例做自包含冒烟（不依赖上游）
+#   make test-local  静态门禁 + 自包含冒烟 + /v1 热路径回归（不依赖上游）
+#   make test-hotpath 只跑 /v1 热路径回归（临时实例 + mock 上游，自动清理）
 #   make dev         test + 前台启动（http://127.0.0.1:8097）
 #   make run         只启动（假定 ui 已构建）
 #   make stop        停掉本端口上的服务
@@ -40,7 +41,7 @@ $(LUME_LINUX_TGZ):
 	@echo "$(LUME_SHA256)  $@" | \
 	  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi
 
-.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down
+.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down
 
 vendor:
 	@bash scripts/vendor_lume.sh
@@ -71,9 +72,15 @@ test-fe: node_modules
 test: check typecheck ui test-fe
 	@echo "✓ 静态门禁通过（lume --check + tsc + esbuild + vitest）"
 
-# 静态门禁 + 自包含运行时冒烟（起临时实例，测完自动清理，不要求上游在线）。
+# /v1 热路径回归：空健康表选路、config 缓存失效、流式/非流式账本。
+# 自带 mock 上游与临时实例，测完自动清理。
+test-hotpath:
+	@bash scripts/test_hotpath.sh
+
+# 静态门禁 + 自包含运行时冒烟 + /v1 热路径回归（不要求上游在线）。
 test-local: test
 	@bash scripts/smoke_local.sh
+	@bash scripts/test_hotpath.sh
 
 run: ui
 	@bash scripts/guard_expose.sh local

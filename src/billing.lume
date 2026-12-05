@@ -133,14 +133,25 @@ func extract_usage(acc) {
 // usage 一般在末尾帧，尾部窗口足够解析。
 func append_capped(old, chunk) {
   let s = str(old) + str(chunk);
-  if (len(s) > 65536) { s = substr(s, len(s) - 65536, 65536); }
+  // 只留尾部：usage 帧只有几百字节，16 KB 窗口足够覆盖「帧被切块」的情况，
+  // 同时把流式期间「每块重拼整段文本」的复制量从 64 KB 级降到 16 KB 级。
+  if (len(s) > 16384) { s = substr(s, len(s) - 16384, 16384); }
   return s;
 }
 
 export func observe_chunk(st, chunk) {
-  put(st, "bill_buf", append_capped(get(st, "bill_buf", ""), chunk));
   if (bool(get(st, "billed", false))) { return; }
-  let u = extract_usage(str(get(st, "bill_buf", "")));
+  let c = str(chunk);
+  if (len(c) == 0) { return; }
+  put(st, "bill_buf", append_capped(get(st, "bill_buf", ""), c));
+  // 只有可能带 usage 的块才值得解析：此前每个流式块都对半截 SSE 文本跑一次
+  // json()（必然失败，还伴随异常分配）。usage 帧与 [DONE] 都是自包含的，
+  // 按标记门控不改变结果，只是不再做无效解析。
+  if (!contains(c, "\"usage\"") and !contains(c, "[DONE]")) { return; }
+  // 先按整块解析：非流式响应是一次性完整 JSON，可能超过尾部窗口，直接解析
+  // 不会截断；SSE 块解析失败再回落到累积缓冲（usage 帧可能在上一块）。
+  let u = extract_usage(c);
+  if (u == null) { u = extract_usage(str(get(st, "bill_buf", ""))); }
   if (u != null) {
     put(st, "billed", true);
     account(str(get(st, "key_prefix", "")), str(get(st, "model", "")), u);

@@ -42,6 +42,7 @@ Browser (React SPA, holds no credentials)
 ```
 tsmhub_lume.lume           Lume entry: server{} + all routes (BFF)
 src/api.lume              tsm-hub upstream client + first-paint aggregation (holds the admin credential server-side)
+src/cfg_cache.lume        read-through JSON cache keyed by content sha256 (config / fastpath rules)
 src/guard.lume            write gate (lume-core/lib/approval.lume)
 src/web/api.ts            frontend API client (same-origin, no token)
 src/web/app.tsx           React console shell (routing + layout + error boundary)
@@ -82,7 +83,8 @@ Build / check / test:
 ```bash
 make test        # static gate: lume --check + tsc + esbuild + vitest (no runtime required)
 make test-fe     # frontend unit tests only (vitest, jsdom)
-make test-local  # static gate + a self-contained smoke test on a temporary instance, cleaned up afterwards (no upstream required)
+make test-local  # static gate + self-contained smoke + /v1 hot-path regression on a temp instance
+make test-hotpath # /v1 hot-path regression only (temp instance + mock upstream, auto-cleanup)
 make check       # lume --check: syntax + types
 make typecheck   # tsc --noEmit
 make ui          # esbuild → www/app.js
@@ -116,6 +118,7 @@ Neither job depends on an upstream tsm-hub, local images, or a sibling checkout 
 | `TSM_ADMIN` | empty | tsm-hub admin credential, used only inside the Lume process, injected as `X-Admin-Token` |
 | `TSM_ADMIN_FILE` | empty | read the credential from a file, takes precedence over `TSM_ADMIN`; trailing newline is trimmed |
 | `TSM_CLIENT_KEY` | empty | optional `sk-tr-…` client key for the Playground page; when empty the page shows a hint |
+| `TSM_HUB_DATA` | `/app/tsmhub-data` | tsm-hub data dir holding `config.json` / `usage/` / `audit.db`; override for local runs and smoke tests |
 | `TSM_WRITE_GATE` | `off` | write gate: `off` / `execute` / `approve` |
 | `LUME_BIND` / `LUME_PORT` | `0.0.0.0` / `9070` | listen address (host publishes 19070) |
 | `HTPASSWD_FILE` | empty | after `make auth` generates accounts, set to `/app/.data/htpasswd` (Docker) / `.data/htpasswd` (local); required for external exposure |
