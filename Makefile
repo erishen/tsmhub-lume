@@ -31,9 +31,9 @@ export LUME_VERSION LUME_SHA256
 # CDN 与 GitHub 都可能被重置）。
 LUME_LINUX_TGZ := vendor/lume/lume-linux-x64-static.tar.gz
 
-# Dockerfile.clean 的 lume 基础镜像来源（只作兜底 COPY 源）。
-# 运行时 arm64/amd64 都会由 Dockerfile 用仓库自带 0.15.3 覆盖；这里的官方
-# tarball / 本地基础镜像只服务其它架构，不再决定运行时版本。
+# Dockerfile.clean 的 lume 二进制来源（只作 COPY 源）。
+# 官方 tarball 是 linux-x64-static，arm64 本机无法执行，因此 arm64 用本地
+# 编译的 0.15.0 打一个诚实的基础镜像（运行时由 Dockerfile.clean 覆盖）。
 ARCH := $(shell uname -m)
 ifeq ($(ARCH),arm64)
 LUME_BIN_IMAGE ?= lume-bin:0.15.3-arm64

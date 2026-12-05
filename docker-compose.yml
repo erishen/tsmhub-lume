@@ -77,8 +77,8 @@ services:
         # 由 Makefile 从 lume.version 导出并传给 Dockerfile 做 tarball 二次校验。
         # 单独 docker compose build 时需自己传 LUME_SHA256（见 lume.version）。
         LUME_SHA256: ${LUME_SHA256:?请通过 make docker 构建（需 LUME_SHA256）}
-        # lume 二进制兜底来源（只作 COPY 源）。arm64/amd64 运行时都会用
-        # 仓库自带的 0.15.3 覆盖；官方 0.15.1 只兜底其它架构。
+        # lume 二进制来源（只作 COPY 源）。arm64 由 make docker 传本地
+        # lume-bin:0.15.3-arm64；x86 默认用官方 release 构建出的 0.15.1。
         LUME_BIN_IMAGE: ${LUME_BIN_IMAGE:-lume-bin:0.15.1}
     image: tsmhub-lume:dev
     container_name: tsmhub-lume
