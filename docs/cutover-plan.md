@@ -459,3 +459,10 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   与 `lume.version` 的 0.15.1 pin 不一致，x86 走 `make docker` 前需先刷新 tarball。
   CI / 本机 x86 的 `make vendor` 已改为优先使用仓库静态 `lume-0.15.3-amd64`，
   与容器 x86 的 0.15.1 路径分开：前者跑回归，后者仅构建兜底镜像。
+
+- **x86 容器 0.15.3 试验**：在 arm64 Docker Desktop 的 amd64 模拟环境
+  （`tsmhub-lume:amd64-check`）未通过：`/` 与 `/metrics` 正常，但 `/api/*`
+  和 `/health` 返回 301 到根路径。同一静态二进制在真实 x86 的 Ubuntu/Alpine
+  原生运行未复现，因此该现象更像 qemu 模拟下的路径解析差异，不能据此判定
+  真实 x86 宿主机。`Dockerfile.clean` 仍保留官方 0.15.1 兜底；若要启用 x86
+  容器 0.15.3，需先在真实 x86 Docker 主机复核 `/api/meta`。
