@@ -6,7 +6,7 @@
 #   2) 主候选连续失败熔断后，后续请求不再打主候选；
 #   3) 全部候选 429 时返回 502 upstream_exhausted，而不是空 200；
 #   4) 401 触发备候选，400/404 作为请求/路由错误直接透传；
-#   5) 连接失败也计入健康状态并切备候选；全部连接失败返回 502。
+#   5) 连接失败切备候选；全部连接失败返回 502。
 #
 # 旧版 lume（CI 的官方 0.15.1）没有 targets/on_attempt，脚会显式 SKIP，避免误报。
 # 依赖：python3、curl；临时实例和 mock 自动清理。
@@ -209,7 +209,7 @@ grep -q 'mock upstream 404' "$TMPDIR_S/resp" || die "404 body not passed through
 [ "$(count "$TMPDIR_S/badreq.log")" = "1" ] || die "badreq_hits expected 1"
 [ "$(count "$TMPDIR_S/nofound.log")" = "1" ] || die "nofound_hits expected 1"
 
-# 6) 连接失败（端口无人监听）也切备候选，并计入健康状态。
+# 6) 连接失败（端口无人监听）也切备候选。
 GOOD_BEFORE="$(count "$GOOD_LOG")"
 CODE="$(post stream-down)"
 [ "$CODE" = "200" ] || die "connect-fail failover expected 200, got $CODE"
