@@ -462,7 +462,8 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 
 - **x86 容器 0.15.3 试验**：在 arm64 Docker Desktop 的 amd64 模拟环境
   （`tsmhub-lume:amd64-check`）未通过：`/` 与 `/metrics` 正常，但 `/api/*`
-  和 `/health` 返回 301 到根路径。同一静态二进制在真实 x86 的 Ubuntu/Alpine
-  原生运行未复现，因此该现象更像 qemu 模拟下的路径解析差异，不能据此判定
-  真实 x86 宿主机。`Dockerfile.clean` 仍保留官方 0.15.1 兜底；若要启用 x86
-  容器 0.15.3，需先在真实 x86 Docker 主机复核 `/api/meta`。
+  和 `/health` 返回 301 到根路径。把同一 `lume-0.15.3-amd64` 和应用目录搬到
+  真实 x86_64 Ubuntu 云主机**原生运行**，`/health`、`/api/meta`、`/metrics`
+  均返回 200，未复现 301。因此已确认该 301 只出现在 qemu 模拟层，应用本身
+  在真实 x86 正常；x86 Docker 容器路径仍待真实 x86 Docker 主机复核。
+  `Dockerfile.clean` 继续保留官方 0.15.1 兜底。
