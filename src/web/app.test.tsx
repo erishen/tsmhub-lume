@@ -486,11 +486,21 @@ describe('BalancesPage / ModelsPage / RecommendationsPage / SettingsPage', () =>
   it('RecommendationsPage 渲染推荐与统计', async () => {
     installFetch((url) =>
       baseOf(url) === '/api/models/recommendations'
-        ? jsonResponse({ scenarios: [{ id: 'r1', provider: 'p1', route_score: 9 }], total_models: 10, free_models: 2, scenario_num: 1 })
+        ? jsonResponse({
+            scenarios: [
+              {
+                id: 'coding', name: '代码助手', icon: '⌨️',
+                models: [{ id: 'm-rec', provider: 'p1', purpose: '代码生成', free: true, in_route: true, route_score: 150 }],
+              },
+            ],
+            total_models: 10,
+            free_models: 2,
+            scenario_num: 1,
+          })
         : jsonResponse({ ok: false, error: 'nf' }, 404),
     )
     render(<RecommendationsPage />)
-    expect(await screen.findByText('r1')).toBeTruthy()
+    expect(await screen.findByText('m-rec')).toBeTruthy()
     expect(screen.getByText('10')).toBeTruthy() // total_models
     expect(screen.getByText('模型推荐')).toBeTruthy()
   })

@@ -311,16 +311,114 @@ export func models() {
 }
 
 // GET /api/models —— 控制台期望 { models: [...] }（/v1/models 保留 OpenAI 形状）
-export func models_list() {
-  let c = config_obj();
+// 本地模式没有 tsm-hub 的 modelCatalog 静态表，用模型名关键字推断类别/用途，
+// 再用 config 里的 probe_models（context_length/free/pricing）与 routes 补齐
+// 目录页需要的字段；字段名与上游 /api/admin/models/catalog 对齐。
+func model_meta(id) {
+  let low = lower(str(id));
+  if (contains(low, "embed") or contains(low, "bge") or contains(low, "gte")) {
+    return { category: "embedding", purpose: "文本向量化 / 语义检索" };
+  }
+  if (contains(low, "video") or contains(low, "veo") or contains(low, "kling") or contains(low, "sora")) {
+    return { category: "video", purpose: "视频生成" };
+  }
+  if (contains(low, "image") or contains(low, "flux") or contains(low, "dall") or contains(low, "kolors")) {
+    return { category: "image", purpose: "图像生成 / 编辑" };
+  }
+  if (contains(low, "audio") or contains(low, "tts") or contains(low, "whisper") or contains(low, "music") or contains(low, "lyria")) {
+    return { category: "audio", purpose: "语音 / 音频生成" };
+  }
+  if (contains(low, "safety") or contains(low, "guard") or contains(low, "moderation")) {
+    return { category: "other", purpose: "内容安全 / 审核" };
+  }
+  if (contains(low, "code") or contains(low, "coder") or contains(low, "codestral")) {
+    return { category: "text", purpose: "代码生成 / 审查" };
+  }
+  if (contains(low, "vision") or contains(low, "omni") or contains(low, "ocr") or contains(low, "/vl")) {
+    return { category: "vision", purpose: "图文理解 / OCR" };
+  }
+  if (contains(low, "reason") or contains(low, "think") or contains(low, "r1") or contains(low, "o1")) {
+    return { category: "text", purpose: "深度推理" };
+  }
+  return { category: "text", purpose: "通用对话" };
+}
+
+func probe_index(p) {
+  let by = {};
+  for (pm in get(p, "probe_models", [])) {
+    put(by, str(get(pm, "id", "")), pm);
+  }
+  return by;
+}
+
+func route_hit(routes, pid, mid) {
+  for (rt in routes) {
+    for (t in get(rt, "targets", [])) {
+      let tpid = str(get(t, "provider_id", ""));
+      let tm = str(get(t, "model", ""));
+      if (tpid == pid and (tm == mid or tm == "*")) { return true; }
+    }
+  }
+  return false;
+}
+
+// 与上游 buildCatalog 同口径（健康/延迟分本地没有，故只计 free/启用/入路由）。
+func model_catalog(c) {
+  let routes = get(c, "routes", []);
   let out = [];
   for (p in get(c, "providers", [])) {
     let pid = str(get(p, "id", ""));
+    let enabled = bool(get(p, "enabled", true));
+    let probes = probe_index(p);
     for (m in get(p, "models", [])) {
-      push(out, { id: str(m), provider: pid, owned_by: pid });
+      let mid = str(m);
+      if (len(mid) == 0) { continue; }
+      let meta = model_meta(mid);
+      let pm = get(probes, mid, {});
+      let ctx = int(get(pm, "context_length", 0));
+      let free = bool(get(pm, "free", false));
+      let low = lower(mid);
+      if (len(low) >= 5 and substr(low, len(low) - 5, 5) == ":free") { free = true; }
+      let pr = get(pm, "pricing", null);
+      if (pr != null and str(get(pr, "prompt", "")) == "0" and str(get(pr, "completion", "")) == "0") { free = true; }
+      let inr = route_hit(routes, pid, mid);
+      let score = 0;
+      if (free) { score = score + 100; }
+      if (enabled) { score = score + 30; } else { score = score - 200; }
+      if (inr) { score = score + 50; }
+      push(out, {
+        id: mid, provider: pid, owned_by: pid,
+        category: str(get(meta, "category", "text")),
+        purpose: str(get(meta, "purpose", "通用对话")),
+        context_length: ctx, free: free, pricing: pr,
+        in_route: inr, route_score: score,
+        provider_enabled: enabled, unavailable: "",
+      });
     }
   }
-  return stringify({ models: out });
+  // 按 id 聚合 + 排序（Lume 无字符串比较，沿用 routes() 的 map + sort(keys) 手法）。
+  let by_id = {};
+  let ids = [];
+  for (r in out) {
+    let k = str(get(r, "id", ""));
+    if (len(k) == 0) { continue; }
+    put(by_id, k, get(by_id, k, []));
+    push(get(by_id, k, []), r);
+    push(ids, k);
+  }
+  sort(ids);
+  let sorted = [];
+  let seen = {};
+  for (k in ids) {
+    if (bool(get(seen, k, false))) { continue; }
+    put(seen, k, true);
+    for (r in get(by_id, k, [])) { push(sorted, r); }
+  }
+  return sorted;
+}
+
+export func models_list() {
+  return stringify({ models: model_catalog(config_obj()) });
 }
 
 // GET /api/mcps —— config.settings.mcps（静态部分；无运行时连接状态）
@@ -898,28 +996,125 @@ export func key_allows(auth, model) {
   return true;
 }
 
-// ---- tsm-hub 删除后的剩余低端点本地替代 ----
-// 这些端点的运行时数据来源（profile 调用统计、网关内存记忆、MCP 连接态）
-// 只存在于 tsm-hub 进程内；Lume 无等价状态，返回同形状的空值并记录能力缺口。
+// ---- 真正无本地等价状态的端点 ----
+// profile 调用统计、网关内存记忆、MCP 连接态只存在于 tsm-hub 进程内；
+// Lume 返回同形状的空值并记录能力缺口（模型目录/推荐不在此列，已从
+// config.providers + probe_models + routes 推导出真实数据）。
 
 // GET /api/cost-warnings —— Lume 未做 key 预算快照，返回空列表
 export func cost_warnings() { return stringify({ warnings: [], count: 0 }); }
 
 // GET /api/memory —— Lume 无 remember/recall 工具，记忆条目恒为空
 
+// 预设应用场景（与 tsm-hub appScenarios 对齐；notes 需要的 specialized 类别
+// 本地推断不出来，自然会被过滤掉，不影响其余场景）。
+func scenario_defs() {
+  return [
+    { id: "chatbot", name: "智能客服 / 问答机器人", icon: "💬",
+      description: "7×24 自动客服、FAQ、知识库对话，免费模型即可支撑高并发。",
+      categories: ["text"], keywords: ["flash", "lite", "mini"],
+      example: "你是电商客服助手。用户问：我的订单什么时候发货？请查询后礼貌回复。",
+      features: ["免费可用", "高并发", "多语言"] },
+    { id: "coding", name: "代码助手 / 代码审查", icon: "⌨️",
+      description: "代码补全、Bug 修复、Code Review、技术方案生成。",
+      categories: ["text"], keywords: ["code", "coder", "agent", "deepseek"],
+      example: "审查以下函数的性能问题并给出优化方案。",
+      features: ["编码专用", "免费模型", "多语言"] },
+    { id: "agent", name: "Agent / 工具调用", icon: "🤖",
+      description: "Function Calling、多步推理、工具编排，构建自主 Agent 工作流。",
+      categories: ["text"], keywords: ["agent", "flash", "ultra", "kimi"], min_context: 100000,
+      example: "你是研究 Agent，可用 search/fetch/summarize 工具，调研推理优化并输出摘要。",
+      features: ["Function Calling", "大上下文", "多步推理"] },
+    { id: "rag", name: "长文档分析 / RAG", icon: "📚",
+      description: "长上下文直接喂文档，或配向量嵌入 + 重排序构建 RAG。",
+      categories: ["text", "embedding"], keywords: ["flash", "deepseek", "glm", "kimi"], min_context: 100000,
+      example: "请阅读合同文本，提取甲方、乙方、金额、付款方式、违约责任与终止条件。",
+      features: ["长上下文", "向量嵌入", "重排序", "免费"] },
+    { id: "multimodal", name: "多模态理解 / OCR", icon: "🖼️",
+      description: "图像理解、图表分析、OCR、文档结构化。",
+      categories: ["vision"], keywords: ["vision", "ocr", "vl"],
+      example: "请识别发票图片中的开票日期、金额、税额与购销方，并输出 JSON。",
+      features: ["图像理解", "OCR", "图表分析"] },
+    { id: "music", name: "音乐 / 音频生成", icon: "🎵",
+      description: "文本生成音乐、音效、BGM，支持风格与时长控制。",
+      categories: ["audio"], keywords: ["lyria", "music"],
+      example: "生成 30 秒轻快电子音乐，适合产品视频背景，120 BPM，无歌词。",
+      features: ["文本生音乐", "免费"] },
+    { id: "safety", name: "内容安全 / 审核", icon: "🛡️",
+      description: "文本/图片审核、违规检测、分类标签，可接入 UGC 前置过滤。",
+      categories: ["other"], keywords: ["safety", "moderation", "guard"],
+      example: "审核用户评论是否违规，输出：正常/广告/辱骂/色情/政治敏感/其他。",
+      features: ["内容审核", "分类标签", "免费"] },
+    { id: "research", name: "深度研究 / 推理", icon: "🔬",
+      description: "复杂问题拆解、多步推理、研究报告，主打推理能力。",
+      categories: ["text"], keywords: ["reason", "think", "ultra", "pro", "nemotron"], min_context: 100000,
+      example: "分析 AI 编程助手对工程师生产力的影响：正面、负面、长期趋势。",
+      features: ["深度推理", "大上下文"] },
+    { id: "edge", name: "轻量 / 高并发场景", icon: "⚡",
+      description: "低延迟、高吞吐、低成本，适合边缘部署和大规模并发。",
+      categories: ["text"], keywords: ["lite", "flash", "mini", "small", "xs"],
+      example: "快速分类助手：输入一句话，100ms 内输出正面/负面/中性。",
+      features: ["低延迟", "高并发", "免费", "轻量"] },
+  ];
+}
+
+// 场景内排序：关键词命中 +50、免费 +100，再按总分降序取前 3。
+func rank_models(matched, s) {
+  let cand = [];
+  for (m in matched) {
+    let sc0 = int(get(m, "route_score", 0));
+    if (bool(get(m, "free", false))) { sc0 = sc0 + 100; }
+    let low = lower(str(get(m, "id", "")));
+    for (kw in get(s, "keywords", [])) {
+      if (contains(low, str(kw))) { sc0 = sc0 + 50; }
+    }
+    push(cand, { m: m, s: sc0 });
+  }
+  let out = [];
+  let used = {};
+  for (i in range(3)) {
+    let bi = -1;
+    let bs = -1000000;
+    for (j in range(len(cand))) {
+      if (bool(get(used, str(j), false))) { continue; }
+      let sc0 = int(get(cand[j], "s", 0));
+      if (sc0 > bs) { bs = sc0; bi = j; }
+    }
+    if (bi < 0) { break; }
+    put(used, str(bi), true);
+    push(out, get(cand[bi], "m", {}));
+  }
+  return out;
+}
+
 export func model_recommendations() {
-  let ms = models_list();
-  let mj = try(() => json(str(ms)));
-  let models = [];
-  if (mj.err == null) { models = get(mj.ok, "models", []); }
+  let models = model_catalog(config_obj());
+  let out = [];
+  for (s in scenario_defs()) {
+    let matched = [];
+    for (m in models) {
+      if (str(get(m, "unavailable", "")) != "") { continue; }
+      let catok = false;
+      for (cat in get(s, "categories", [])) {
+        if (str(cat) == str(get(m, "category", ""))) { catok = true; }
+      }
+      if (not catok) { continue; }
+      let minctx = int(get(s, "min_context", 0));
+      if (minctx > 0 and int(get(m, "context_length", 0)) < minctx) { continue; }
+      push(matched, m);
+    }
+    if (len(matched) == 0) { continue; }
+    push(out, {
+      id: str(get(s, "id", "")), name: str(get(s, "name", "")),
+      icon: str(get(s, "icon", "")), description: str(get(s, "description", "")),
+      example: str(get(s, "example", "")), features: get(s, "features", []),
+      models: rank_models(matched, s),
+    });
+  }
   let free_count = 0;
   for (m in models) { if (bool(get(m, "free", false))) { free_count = free_count + 1; } }
   return stringify({
-    scenarios: [
-      { name: "通用对话", description: "默认路由（auto）", models: models },
-      { name: "代码与推理", description: "按路由表选择代码/推理模型", models: models },
-    ],
-    total_models: len(models), free_models: free_count, scenario_num: 2,
+    scenarios: out, total_models: len(models), free_models: free_count, scenario_num: len(out),
   });
 }
 
