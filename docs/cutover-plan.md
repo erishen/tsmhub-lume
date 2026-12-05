@@ -445,10 +445,10 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   与 CI）：空健康表选路、config 外部改写即时失效、流式/非流式双账本、读端点不写盘
   且不回显 `_sig`/`_effprio`。脚本启动前会清掉 `TSM_ADMIN`/`TSM_CLIENT_KEY`/
   `TSM_LUME_AUTH`/`TSM_HUB_KEY_*` 等真实凭据，避免测试进程继承开发者环境。
-- **部署状态**：已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `a028b974b0ef`，
+- **部署状态**：已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `82c6dac41fb7`，
   容器内 `lume 0.15.3`；arm64 由 `Dockerfile.clean` 覆盖为仓库自带
   `lume-0.15.3-arm64`）。生产流式冒烟 `agnes-2.5-flash` 返回 200 SSE，
-  `/api/health` = 18 providers / 15 enabled / 13 observed，容器 healthy。
+  `/api/health` = 18 providers / 15 enabled / 14 observed，容器 healthy。
   回滚镜像保留为 `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
 - **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`；
   x86 容器仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
