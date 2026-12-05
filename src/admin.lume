@@ -199,7 +199,9 @@ export func keys_list() {
   let c = config_obj();
   let ks = get(c, "keys", []);
   let out = [];
+  let enabled = 0;
   for (k in ks) {
+    if (get(k, "enabled", false)) { enabled = enabled + 1; }
     push(out, {
       id: get(k, "id", ""), name: get(k, "name", ""), prefix: get(k, "prefix", ""),
       enabled: get(k, "enabled", false), models: get(k, "models", []),
@@ -207,7 +209,8 @@ export func keys_list() {
       expires_at: get(k, "expires_at", ""),
     });
   }
-  return stringify({ keys: out });
+  // total/enabled/disabled 给前端和 Agent 工具用：省得模型自己数 keys 数组。
+  return stringify({ keys: out, total: len(out), enabled: enabled, disabled: len(out) - enabled });
 }
 
 // GET /api/audit-logs?limit=N —— SQLite audit.db（WAL 只读）

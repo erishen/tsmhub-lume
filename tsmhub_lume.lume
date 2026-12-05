@@ -156,7 +156,7 @@ tool "tsm_routes", "List the tsm-hub model routing table (model -> provider targ
     return tool_data(local_data(stringify({ routes: get(admin.config_obj(), "routes", []) })));
   };
 
-tool "tsm_keys", "List tsm-hub issued API keys (id/name/prefix/quota/enabled; never includes plaintext keys).",
+tool "tsm_keys", "List tsm-hub issued API keys (id/name/prefix/quota/enabled; never includes plaintext keys). The result also carries total/enabled/disabled counts; use those numbers instead of counting the keys array yourself.",
   {}, func(arg) {
     return tool_data(local_data(admin.keys_list()));
   };
