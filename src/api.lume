@@ -248,8 +248,7 @@ func try_self_route(mode, key_prefix, body, st) {
         let pid = str(id);
         if (code >= 200 and code < 300) {
           hmod.report_success(pid, telemetry.now_ms() - started);
-        } else if (code == 0 or code == 401 or code == 402 or code == 403 or
-                   code == 408 or code == 429 or code >= 500) {
+        } else if (router.is_health_failure(code)) {
           hmod.report_failure(pid);
           telemetry.record_error_class(pid, code);
         }

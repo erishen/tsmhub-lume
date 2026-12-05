@@ -14,6 +14,14 @@ import "cfg_cache.lume" as cfg_cache;
 
 export func init_db() { health.init_db(); }
 
+// 只有这些状态才算 provider 不健康。400/404 是请求或路由错误，
+// 同一请求换 provider 也不会变好；把它们计入熔断会误伤正常 provider。
+export func is_health_failure(code) {
+  let c = int(code);
+  return c == 0 or c == 401 or c == 402 or c == 403 or c == 408 or
+         c == 429 or c >= 500;
+}
+
 func env_num(name, fallback) {
   let v = env(name);
   if (v == null or str(v) == "") { return fallback; }
@@ -303,8 +311,10 @@ export func call_failover_with(c, ob, model) {
       put(r, "failover", attempts > 1);
       return r;
     }
-    health.report_failure(pid);
-    telemetry.record_error_class(pid, code);
+    if (is_health_failure(code)) {
+      health.report_failure(pid);
+      telemetry.record_error_class(pid, code);
+    }
     push(failed, pid + "=" + str(code));
   }
   return {
