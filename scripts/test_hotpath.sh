@@ -151,8 +151,8 @@ fi
 
 echo ">> 3) Lume tool type names are normalized before upstream (regression: type=int -> HTTP 400)"
 post '{"model":"x","stream":true,"tools":[{"type":"function","function":{"name":"tsm_usage","description":"usage","parameters":{"type":"object","properties":{"days":{"type":"int"}}}}}],"messages":[{"role":"user","content":"how many tokens today"}]}'
-if [ "$CODE" = "200" ]; then
-  echo "OK: request carrying a tool schema still returns 200"
+if [ "$CODE" = "200" ] && head -c 6 "$RESP" | grep -q 'data: ' && tail -c 20 "$RESP" | grep -qF '[DONE]'; then
+  echo "OK: tool request returns synthesized SSE 200 (buffered failover path)"
 else
   echo "FAIL: tool schema request failed (HTTP $CODE)" >&2; head -c 300 "$RESP" >&2; echo >&2; fail=1
 fi
