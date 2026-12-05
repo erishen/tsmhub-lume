@@ -108,6 +108,10 @@ export function PlaygroundPage({ meta }: { meta: Meta | null }) {
       setTotals((t) => ({ prompt: t.prompt + prompt, completion: t.completion + completion, requests: t.requests + 1 }))
       setRaw(JSON.stringify(r, null, 2))
     } catch (e: any) {
+      // 失败的一轮不能留在历史里：否则下一次请求会带上一句没有回答的 user，
+      // 多轮上下文被污染。回滚气泡并把原文放回输入框，方便重试。
+      setMessages(messages)
+      setInput(text)
       setErr(String(e?.message || e))
     } finally {
       setBusy(false)
