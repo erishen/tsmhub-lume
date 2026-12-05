@@ -1,10 +1,11 @@
 // src/router.lume — 产品化路由内核（从 tsm-hub 导入 17 路由 / 131 target）
 //
 // 语义对齐 tsm-hub router.go：显式路由全部 strategy=failover，
-// 按 target.priority 升序选候选（同优先级按 weight 粗排），
-// 当前只实现非流式选路 + 同步调用；流式 failover 与健康状态机尚未实现。
+// 按 target.priority 升序选候选（同优先级按 weight 粗排）。
+// 非流式走 call_failover_with 逐候选同步调用；流式首帧前由 C 的
+// proxy_stream.targets 逐候选尝试，写响应头后不重试。健康状态机在 health.lume。
 //
-// ⚠️ 阶段 2 只用于影子验证（不切主路径），生产 /v1 仍经 tsm-hub 路由。
+// 生产 /v1 已切 Lume 自路由（LUME_SELF_ROUTE=on）。
 
 import "routes_data.lume" as data;
 import "health.lume" as health;

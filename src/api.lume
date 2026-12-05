@@ -235,8 +235,13 @@ func try_self_route(mode, key_prefix, body, st) {
     let targets = router.stream_candidates_with(cfg, ob, str(get(ob, "model", "")));
     if (len(targets) == 0) { return null; }
     let started = telemetry.now_ms();
+    // 同时带一份旧版单 url 字段：CI / x86 仍可能跑官方 0.15.1（不认识 targets），
+    // 老 C 会忽略 targets 走首个候选，至少不 500；新 C 优先 targets 做 failover。
+    let first = targets[0];
     return { proxy_stream: {
       targets: targets,
+      url: str(get(first, "url", "")), method: "POST",
+      headers: get(first, "headers", {}), body: str(get(first, "body", "")),
       timeout: 300, allow_private: true,
       on_attempt: func(id, status) {
         let code = int(status);
