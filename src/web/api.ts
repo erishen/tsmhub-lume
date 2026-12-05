@@ -185,8 +185,13 @@ export const API = {
   fastpathGenerate: (query: string, role?: string) =>
     request<any>(withRole('/api/fastpath/generate', role), post({ query })),
 
-  chat: (model: string, messages: Array<{ role: string; content: string }>) =>
-    request<ChatReply>('/api/chat', post({ model, messages, stream: false })),
+  chat: (
+    model: string,
+    messages: Array<{ role: string; content: string }>,
+    opts?: { temperature?: number; max_tokens?: number },
+  ) =>
+    // 生成类请求给足 60s：BFF 的上游超时是 30s，前端 25s 会先掐断长回答。
+    request<ChatReply>('/api/chat', post({ model, messages, stream: false, ...(opts || {}) }), 60000),
 }
 
 export default API
