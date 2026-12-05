@@ -447,8 +447,10 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   `TSM_LUME_AUTH`/`TSM_HUB_KEY_*` 等真实凭据，避免测试进程继承开发者环境。
 - **首字节预算**：`lang/builtins_http.c` 的 `relay_target` 拆成
   `head_deadline`/`body_deadline`；`lume_http_relay_multi` 对第 i 个候选取
-  `share = remaining/(ntargets-i)`，夹在 2s..30s，响应头前用 `now+share`，
-  响应头后仍用总 deadline。回归 `scripts/test_stream_head_budget.sh`：
+  `share = remaining/(ntargets-i)`，下限 2s；仅当后面还有候选时封顶 60s，
+  单候选/最后候选直接拿剩余全部预算。生产 234 个首字节样本中最大 35.8s
+  （2 个 >30s），30s 会误杀正常慢模型，故上限调到 60s。响应头前用
+  `now+share`，响应头后仍用总 deadline。回归 `scripts/test_stream_head_budget.sh`：
   6s 总预算下 4s 慢主候选在 3s 让位、备候选 200；4s 慢 body 完整读到
   `[DONE]` 而非在 3s 截断。已并入 `make test-local`。
 - **部署状态**：2026-12-05 首字节预算 + `LUME_STREAM_TIMEOUT` 版本重建
