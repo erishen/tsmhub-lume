@@ -99,6 +99,8 @@ services:
       # 流式自路由：off(默认) | on；LUME_STREAM_KEYS 可限定白名单 key（逗号分隔前缀）
       LUME_STREAM_ROUTE: ${LUME_STREAM_ROUTE:-on}
       LUME_STREAM_KEYS: ${LUME_STREAM_KEYS:-}
+      # 整条流的总预算（秒，默认 300）；首字节预算由 C 按候选均分。
+      LUME_STREAM_TIMEOUT: ${LUME_STREAM_TIMEOUT:-300}
       LUME_TOOLS_ROUTE: ${LUME_TOOLS_ROUTE:-on}
       LUME_ADMIN_LOCAL: ${LUME_ADMIN_LOCAL:-on}
       FASTPATH_RULES_FILE: ${FASTPATH_RULES_FILE:-/app/.data/fastpath-rules.json}
