@@ -110,6 +110,16 @@ func sliceLen(v any) int {
 }
 
 func asBool(v any) bool { b, _ := v.(bool); return b }
+
+func asInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case int64:
+		return n, true
+	}
+	return 0, false
+}
 func asString(v any) string {
 	s, _ := v.(string)
 	return s
@@ -160,6 +170,16 @@ func validateCreate(body []byte, name string, images map[string]bool) error {
 	}
 	if v, ok := hc["AutoRemove"].(bool); ok && !v {
 		return fmt.Errorf("auto_remove is required")
+	}
+	// 资源上限防止被拿下的 sandbox 用合法参数起大量大容器拖垮宿主。
+	if mem, ok := asInt64(hc["Memory"]); !ok || mem <= 0 || mem > 2<<30 {
+		return fmt.Errorf("memory limit must be between 1 and 2048 MiB")
+	}
+	if nano, ok := asInt64(hc["NanoCpus"]); !ok || nano <= 0 || nano > 2_000_000_000 {
+		return fmt.Errorf("cpu limit must be between 1m and 2 cores")
+	}
+	if pids, ok := asInt64(hc["PidsLimit"]); !ok || pids <= 0 || pids > 256 {
+		return fmt.Errorf("pids limit must be between 1 and 256")
 	}
 	if !asBool(hc["ReadonlyRootfs"]) {
 		return fmt.Errorf("readonly rootfs is required")
@@ -222,6 +242,10 @@ type proxy struct {
 func (p *proxy) allow(keys ...string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if len(p.allowed) > 1024 {
+		// 一次性容器会不断累积 ID；超过上限就丢弃旧表，代理重启语义一致。
+		p.allowed = map[string]bool{}
+	}
 	for _, k := range keys {
 		if k != "" {
 			p.allowed[k] = true

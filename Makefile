@@ -56,7 +56,7 @@ $(LUME_LINUX_TGZ):
 	@echo "$(LUME_SHA256)  $@" | \
 	  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi
 
-.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox
+.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test
 
 vendor:
 	@bash scripts/vendor_lume.sh
@@ -83,8 +83,8 @@ ui: node_modules
 test-fe: node_modules
 	@npm run test-fe
 
-# 静态门禁：lume 语法/类型 + tsc + esbuild + 前端单测，全部无外部依赖。
-test: check typecheck ui test-fe
+# 静态门禁：lume 语法/类型 + tsc + esbuild + 前端单测 + socket 代理单测。
+test: check typecheck ui test-fe sandbox-proxy-test
 	@echo "✓ 静态门禁通过（lume --check + tsc + esbuild + vitest）"
 
 # /v1 热路径回归：空健康表选路、config 缓存失效、流式/非流式账本。
@@ -99,8 +99,12 @@ sandbox-proxy:
 	@docker build -t sandbox-proxy:local deploy/socket-proxy
 
 sandbox: sandbox-proxy
-	@docker compose up -d --force-recreate mcp-sandbox
+	@docker compose up -d --force-recreate sandbox-proxy mcp-sandbox
 	@echo "▶ sandbox 已改走 sandbox-proxy（不再直接挂 docker.sock）"
+
+# 纯逻辑单测，不需要 Docker；CGO_ENABLED=0 让 macOS 测试二进制不再走外部链接。
+sandbox-proxy-test:
+	@cd deploy/socket-proxy && GOWORK=off CGO_ENABLED=0 go test ./... && GOWORK=off CGO_ENABLED=0 go vet ./...
 
 # 静态门禁 + 自包含运行时冒烟 + /v1 热路径回归（不要求上游在线）。
 test-local: test

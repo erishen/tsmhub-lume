@@ -57,7 +57,7 @@ vendor/lume-core/lib/     lume-core shared modules (committed, with a version st
 
 ## Quick start
 
-Prerequisites: Node 18+ and a local lume checkout at `work/lume/`. tsm-hub is retired; this service owns port 9070 (host 19070) and the `tsm-hub` network alias.
+Prerequisites: Node 18+, Go 1.22+ (for the sandbox socket-proxy tests), and a local lume checkout at `work/lume/`. tsm-hub is retired; this service owns port 9070 (host 19070) and the `tsm-hub` network alias.
 
 ```bash
 cd work/golang/tsmhub-lume
