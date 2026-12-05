@@ -461,6 +461,12 @@ export func client_stream(method, req) {
   // 限流/额度（默认不限，需 LUME_RPM / LUME_DAILY_* 开启）：
   // Lume 已是鉴权权威，必须同时掌管额度；失败在转发前拒绝，不打扰上游。
   if (method == "POST") {
+    // Key 的 models 白名单必须在这里拦住：之前只写进了配置，/v1 从不校验，
+    // 限制模型等于没限制。空模型（auto）也按白名单拒绝，避免绕过选路。
+    if (!admin.key_allows(auth, str(get(st, "model", "")))) {
+      return { status: 403, type: "application/json",
+               body: stringify({ error: "model_not_allowed", error_type: "permission_error" }) };
+    }
     let kp = str(get(st, "key_prefix", ""));
     let q = get(keyrec, "quota", {});
     let rpm = int(get(q, "rpm", 0));
@@ -565,12 +571,16 @@ func db_path() {
 }
 
 export func health() {
-  // tsm-hub 已下线：不再探测上游 /healthz，进程活着即 ok
-  let provs = data.providers();
-  let total = len(keys(provs));
+  // tsm-hub 已下线：不再探测上游 /healthz，进程活着即 ok。
+  // 计数必须读运行时 config（控制台新增/删除立即生效），不能用打包时的
+  // routes_data 快照，否则新增 provider 后 total 仍是旧值。
+  let pj = try(() => json(admin.providers()));
+  let ps = [];
+  if (pj.err == null) { ps = get(pj.ok, "providers", []); }
+  let total = len(ps);
   let enabled = 0;
-  for (k in keys(provs)) {
-    if (bool(get(get(provs, k, {}), "enabled", false))) { enabled = enabled + 1; }
+  for (p in ps) {
+    if (bool(get(p, "enabled", false))) { enabled = enabled + 1; }
   }
   let local_health = 0;
   if (table_ok()) {
