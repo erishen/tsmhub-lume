@@ -5,10 +5,9 @@
 # 升级时改这里三行，然后删除 vendor/lume/lume-linux-x64-static.tar.gz 重跑 make docker。
 #
 # 2026-12-05：本地工作树 0.15.3 增加了流式首帧前多候选 failover
-# （proxy_stream.targets / on_attempt），arm64 容器用 lume-0.15.3-arm64；
-# 官方 v0.15.1 仍是 x64 容器 tarball 的 pin，待上游发版后统一；
-# Linux x86 的 make vendor / CI 用仓库 lume-0.15.3-amd64（静态链接），
-# 以便真跑流式 failover 回归，而不是静默落到 0.15.1 的单候选路径。
+# （proxy_stream.targets / on_attempt）。arm64/x86 容器都直接复制仓库自带的
+# lume-0.15.3-{arm64,amd64}，官方 v0.15.1 仅保留给 vendor/release 回退路径；
+# Linux x86 的 make vendor / CI 也优先用 lume-0.15.3-amd64，以便真跑回归。
 # LUME_CORE_TAG 指 lume-core 的 release tag（与 lume 版本号不同步，取最新发布）。
 LUME_VERSION=v0.15.1
 LUME_SHA256=532085503a7a01c750a3d9d4a2c9fae33bea4373c7f81e48338951543f365dcc

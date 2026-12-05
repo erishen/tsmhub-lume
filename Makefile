@@ -24,40 +24,25 @@ PORT     ?= 8097
 SMOKE_BASE ?= http://127.0.0.1:19070
 TSM_BASE ?= http://127.0.0.1:9070
 
-# lume 版本/SHA 的唯一数据源（lume.version），供 Makefile / shell / CI / Dockerfile 共用。
-# 升级 lume：只改 lume.version 两行，删掉 tarball 重跑 make docker。
+# lume 版本/SHA 的唯一数据源（lume.version），供 Makefile / shell / CI 共用。
+# 升级 lume：改 lume.version，并替换仓库根目录的 lume-0.15.3-{arm64,amd64}。
 include lume.version
 export LUME_VERSION LUME_SHA256
 
-# docker 构建用的 lume release tarball：宿主侧下载 + SHA256 校验（宿主网络可控、
-# 可走代理），Dockerfile 只 COPY + 二次校验 —— 构建期不再访问网络（VM 内 apk
-# CDN 与 GitHub 都可能被重置）。
-LUME_LINUX_TGZ := vendor/lume/lume-linux-x64-static.tar.gz
-
-# Dockerfile.clean 的 lume 二进制来源（只作 COPY 源）。
-# 官方 tarball 是 linux-x64-static，arm64 本机无法执行，因此 arm64 用本地
-# 编译的 0.15.3 打一个诚实的基础镜像（运行时由 Dockerfile.clean 覆盖）。
+# Dockerfile.clean 的 lume 二进制来源（只作 COPY 源）：按宿主架构从仓库自带
+# 的 0.15.3 二进制打一个 1 层基础镜像，不再下载 release tarball，也不在
+# Dockerfile 里按 TARGETARCH 覆盖。Linux arm64 的 uname 是 aarch64，必须一并识别。
 ARCH := $(shell uname -m)
-ifeq ($(ARCH),arm64)
+ifneq (,$(filter arm64 aarch64,$(ARCH)))
+LUME_BIN ?= lume-0.15.3-arm64
 LUME_BIN_IMAGE ?= lume-bin:0.15.3-arm64
-DOCKER_PREREQ :=
-DOCKER_LUME_BASE = bash scripts/build_lume_base.sh lume-0.15.3-arm64 $(LUME_BIN_IMAGE)
 else
-LUME_BIN_IMAGE ?= lume-bin:0.15.1
-DOCKER_PREREQ := $(LUME_LINUX_TGZ)
-DOCKER_LUME_BASE = docker build --target lume-bin -t $(LUME_BIN_IMAGE) --build-arg LUME_SHA256=$(LUME_SHA256) .
+LUME_BIN ?= lume-0.15.3-amd64
+LUME_BIN_IMAGE ?= lume-bin:0.15.3-amd64
 endif
+DOCKER_PREREQ :=
+DOCKER_LUME_BASE = bash scripts/build_lume_base.sh $(LUME_BIN) $(LUME_BIN_IMAGE)
 export LUME_BIN_IMAGE
-
-# vendor/lume/ 下的文件全部 gitignored，fresh checkout 里目录不存在；
-# 不先建目录 curl 会以 error 23（写文件失败）退出。
-$(LUME_LINUX_TGZ):
-	@echo "▶ 下载 lume $(LUME_VERSION) linux-x64-static（宿主侧）"
-	@mkdir -p "$(dir $@)"
-	curl -fsSL --http1.1 --retry 3 --retry-all-errors -C - -o $@ \
-	  "https://github.com/erishen/lume/releases/download/$(LUME_VERSION)/lume-linux-x64-static.tar.gz"
-	@echo "$(LUME_SHA256)  $@" | \
-	  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi
 
 .PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test
 
@@ -144,7 +129,7 @@ test-large-body:
 # 容器：http://127.0.0.1:19070（容器内 9070，并挂 tsm-hub 网络 alias）。
 docker: $(DOCKER_PREREQ)
 	@bash scripts/guard_expose.sh docker
-	# 基础镜像（COPY 源）：x86 从 release tarball 构建，arm64 从本地二进制构建
+	# 基础镜像（COPY 源）：按宿主架构从仓库自带的 0.15.3 二进制构建
 	@$(DOCKER_LUME_BASE)
 	# 只重建网关自身：mcp-sandbox 等支撑服务需要各自的 arm64 产物，
 	# 缺失时会让整仓 --build 失败，与网关发布无关。

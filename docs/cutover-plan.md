@@ -445,25 +445,26 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   与 CI）：空健康表选路、config 外部改写即时失效、流式/非流式双账本、读端点不写盘
   且不回显 `_sig`/`_effprio`。脚本启动前会清掉 `TSM_ADMIN`/`TSM_CLIENT_KEY`/
   `TSM_LUME_AUTH`/`TSM_HUB_KEY_*` 等真实凭据，避免测试进程继承开发者环境。
-- **部署状态**：已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `db7d678a5d09`，
-  容器内 `lume 0.15.3`；arm64 由 `Dockerfile.clean` 覆盖为仓库自带
-  `lume-0.15.3-arm64`）。该次重建同时启用了校验响应正文 `"ok":true` 的
-  healthcheck。生产流式冒烟 `agnes-2.5-flash` 返回 200 SSE，
+- **部署状态**：已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `b6096d0e3a20`，
+  容器内 `lume 0.15.3`；arm64 基础镜像由 `scripts/build_lume_base.sh` 从仓库
+  自带 `lume-0.15.3-arm64` 构建）。该次重建同时启用了校验响应正文
+  `"ok":true` 的 healthcheck。生产流式冒烟 `agnes-2.5-flash` 返回 200 SSE，
   `/api/health` = 18 providers / 15 enabled / 14 observed，容器 healthy。
-  上一版镜像保留为 `tsmhub-lume:pre-healthcheck`（`82c6dac41fb7`），更早的
-  回滚点仍是 `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
-- **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`；
-  x86 容器仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
-  `scripts/build_lume_base.sh` 从本地二进制构建 `lume-bin:0.15.3-arm64`，
-  不再借用 0.15.1 标签。注意：当前 `vendor/lume/*.tar.gz` 仍是 11-23 的旧包，
-  与 `lume.version` 的 0.15.1 pin 不一致，x86 走 `make docker` 前需先刷新 tarball。
-  CI / 本机 x86 的 `make vendor` 已改为优先使用仓库静态 `lume-0.15.3-amd64`，
-  与容器 x86 的 0.15.1 路径分开：前者跑回归，后者仅构建兜底镜像。
+  上一版镜像保留为 `tsmhub-lume:pre-refactor`（`db7d678a5d09`），更早的
+  回滚点为 `tsmhub-lume:pre-healthcheck`（`82c6dac41fb7`）和
+  `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
+- **构建来源**：`Dockerfile.clean` 不再按 `TARGETARCH` 覆盖二进制，也不再下载
+  release tarball；Makefile 按宿主架构（`arm64`/`aarch64` 与其它）选择
+  `lume-0.15.3-arm64` 或 `lume-0.15.3-amd64`，由
+  `scripts/build_lume_base.sh` 打成 `lume-bin:0.15.3-{arm64,amd64}` 作为唯一
+  COPY 源。CI 的 docker job 同样先构建 amd64 基础镜像，并断言镜像内
+  `lume --version` 为 `0.15.3`。`vendor/lume/*.tar.gz` 仍保留给旧的
+  `Dockerfile`（已不在 `make docker` / CI 路径），不再影响 x86 发布。
 
-- **x86 容器 0.15.3 试验**：在 arm64 Docker Desktop 的 amd64 模拟环境
-  （`tsmhub-lume:amd64-check`）未通过：`/` 与 `/metrics` 正常，但 `/api/*`
-  和 `/health` 返回 301 到根路径。把同一 `lume-0.15.3-amd64` 和应用目录搬到
-  真实 x86_64 Ubuntu 云主机**原生运行**，`/health`、`/api/meta`、`/metrics`
-  均返回 200，未复现 301。因此已确认该 301 只出现在 qemu 模拟层，应用本身
-  在真实 x86 正常；x86 Docker 容器路径仍待真实 x86 Docker 主机复核。
-  `Dockerfile.clean` 继续保留官方 0.15.1 兜底。
+- **x86 容器 0.15.3 验证**：在 arm64 Docker Desktop 的 amd64 模拟环境
+  （`tsmhub-lume:amd64-check`）曾出现 `/api/*`、`/health` 301 到根路径。把该
+  镜像 rootfs 导出到真实 x86_64 Ubuntu 云主机，用 `chroot --userspec=10001`
+  以镜像内 uid 运行同一二进制与 `/app`，`/health`、`/api/health`、`/api/meta`
+  均返回 200，`/api/providers` 因无上游返回预期 502。结论：301 只出现在
+  qemu 模拟层；真实 x86 上镜像内容与运行方式正常，x86 Docker 不再保留
+  0.15.1 兜底。
