@@ -14,6 +14,7 @@ Usage: python3 poc/mock_sse.py [port]  (default 18221)
 """
 import http.server
 import json
+import os
 import socketserver
 import sys
 
@@ -72,6 +73,11 @@ class H(http.server.BaseHTTPRequestHandler):
             req = json.loads(raw) if raw else {}
         except Exception:
             req = {}
+        dump = os.environ.get("MOCK_DUMP_BODY")
+        if dump:
+            # 回归用：把上游真实收到的请求体落盘（仅测试环境，内容不含凭据）
+            with open(dump, "ab") as f:
+                f.write(raw + b"\n")
         if req.get("stream"):
             return self._send("text/event-stream", sse())
         return self._send("application/json", completion_json())

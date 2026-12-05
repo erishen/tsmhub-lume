@@ -82,7 +82,7 @@ json.dump(cfg, open(os.path.join(os.environ["DATA_DIR"], "config.json"), "w"))
 PY
 
 echo ">> mock SSE upstream 127.0.0.1:$MOCK_PORT"
-python3 "$ROOT/poc/mock_sse.py" "$MOCK_PORT" >"$MOCK_LOG" 2>&1 &
+MOCK_DUMP_BODY="$TMPDIR_H/upstream.log" python3 "$ROOT/poc/mock_sse.py" "$MOCK_PORT" >"$MOCK_LOG" 2>&1 &
 MOCK_PID=$!
 disown "$MOCK_PID" 2>/dev/null || true
 
@@ -149,7 +149,29 @@ else
   echo "FAIL: stream ledger mismatch billing=$B edge=$E (want 3080)" >&2; fail=1
 fi
 
-echo ">> 3) read endpoints must not persist or leak internal markers"
+echo ">> 3) Lume tool type names are normalized before upstream (regression: type=int -> HTTP 400)"
+post '{"model":"x","stream":true,"tools":[{"type":"function","function":{"name":"tsm_usage","description":"usage","parameters":{"type":"object","properties":{"days":{"type":"int"}}}}}],"messages":[{"role":"user","content":"how many tokens today"}]}'
+if [ "$CODE" = "200" ]; then
+  echo "OK: request carrying a tool schema still returns 200"
+else
+  echo "FAIL: tool schema request failed (HTTP $CODE)" >&2; head -c 300 "$RESP" >&2; echo >&2; fail=1
+fi
+UP="$TMPDIR_H/upstream.log"
+if python3 - "$UP" <<'PY'
+import json, sys
+lines = [l for l in open(sys.argv[1], "rb").read().splitlines() if l.strip()]
+assert lines, "upstream saw no request"
+body = json.loads(lines[-1])
+props = body["tools"][0]["function"]["parameters"]["properties"]
+assert props["days"]["type"] == "integer", props["days"]["type"]
+PY
+then
+  echo "OK: upstream received type=integer (not the invalid int)"
+else
+  echo "FAIL: tool schema was not normalized" >&2; fail=1
+fi
+
+echo ">> 4) read endpoints must not persist or leak internal markers"
 SNAP_BEFORE="$(shasum -a 256 "$DATA_DIR/config.json" | cut -d' ' -f1)"
 READ_CODES=""
 for ep in overview settings providers routes keys mcps external-tools; do
@@ -169,7 +191,7 @@ else
   echo "OK: no _sig/_effprio in read responses"
 fi
 
-echo ">> 4) config.json rewrite invalidates cache immediately"
+echo ">> 5) config.json rewrite invalidates cache immediately"
 TOKEN="$TOKEN" DATA_DIR="$DATA_DIR" python3 - <<'PY'
 import json, os
 p = os.path.join(os.environ["DATA_DIR"], "config.json")
@@ -184,7 +206,7 @@ else
   echo "FAIL: expected 401 after disabling key, got HTTP $CODE" >&2; fail=1
 fi
 
-echo ">> 5) no temp markers written back into config.json"
+echo ">> 6) no temp markers written back into config.json"
 if grep -q '_effprio' "$DATA_DIR/config.json"; then
   echo "FAIL: _effprio leaked into config.json" >&2; fail=1
 else
