@@ -341,7 +341,7 @@ Dark theme, responsive sidebar, upstream health refreshed automatically every 30
 ## Docker
 
 No host Node is needed in the container: the `Dockerfile` builds in two stages and the runtime is just alpine + the lume binary (uid 10001, non-root), with one process serving static files, SPA fallback, and `/api/*`.
-`make docker` builds a one-layer `lume-bin:0.15.3-{arm64,amd64}` COPY source from the committed binary via `scripts/build_lume_base.sh`; no release tarball is downloaded and no `TARGETARCH` override happens at runtime. The legacy `Dockerfile` still uses `lume.version` + tarball, but it is outside the `make docker` and CI paths. Builds remain network-free apart from the Alpine package index (the VM's apk CDN / GitHub are often TLS-reset).
+`make docker` builds a one-layer `lume-bin:0.15.3-{arm64,amd64}` COPY source from the committed binary via `scripts/build_lume_base.sh`; `Dockerfile.clean` defaults to `lume-bin:0.15.3-${TARGETARCH}`, so even a plain `docker build` stays on the target architecture. No release tarball is downloaded. The legacy `Dockerfile` still uses `lume.version` + tarball, but it is outside the `make docker` and CI paths. Builds remain network-free apart from the Alpine package index (the VM's apk CDN / GitHub are often TLS-reset).
 
 ```bash
 make docker        # → http://127.0.0.1:19070

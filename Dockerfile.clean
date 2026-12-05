@@ -5,7 +5,11 @@
 # lume-bin:0.15.3-arm64，x86_64/amd64 用 lume-bin:0.15.3-amd64，二者都由
 # scripts/build_lume_base.sh 从仓库自带二进制构建。不再依赖 release tarball，
 # 也不再在运行时按 TARGETARCH 覆盖二进制。
-ARG LUME_BIN_IMAGE=lume-bin:0.15.3-amd64
+# 不传 build-arg 时按目标架构选基础镜像：Docker 自动提供 TARGETARCH
+# （arm64 / amd64），避免在 arm64 主机上直接 docker build 时把 x86 二进制
+# 复制进 arm64 运行层。make docker / CI 仍会显式传 LUME_BIN_IMAGE。
+ARG TARGETARCH
+ARG LUME_BIN_IMAGE=lume-bin:0.15.3-${TARGETARCH}
 FROM ${LUME_BIN_IMAGE} AS lume_src
 
 FROM alpine:3.20 AS runtime
