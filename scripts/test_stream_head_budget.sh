@@ -93,6 +93,7 @@ LUME
 (cd "$TMPDIR_S" && PORT="$LUME_PORT" LUME_BIND=127.0.0.1 "$LUME" "$TMPDIR_S/app.lume") \
   >"$TMPDIR_S/lume.log" 2>&1 &
 LUME_PID=$!
+disown "$LUME_PID" 2>/dev/null || true
 
 for _ in $(seq 1 40); do
   curl -s --noproxy '*' -o /dev/null "http://127.0.0.1:$LUME_PORT/" && break
