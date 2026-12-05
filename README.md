@@ -85,8 +85,8 @@ make test        # static gate: lume --check + tsc + esbuild + vitest (no runtim
 make test-fe     # frontend unit tests only (vitest, jsdom)
 make test-local  # static gate + self-contained smoke + /v1 hot-path regression on a temp instance
 make test-hotpath # /v1 hot-path regression only (temp instance + mock upstream, auto-cleanup)
-make docker      # build image + (re)start the container; arm64 uses the local lume base
-                 # (scripts/build_lume_base.sh), x86 builds it from the release tarball
+make docker      # build image + (re)start the container; both arches build the lume
+                 # base from the committed 0.15.3 binary (scripts/build_lume_base.sh)
 make check       # lume --check: syntax + types
 make typecheck   # tsc --noEmit
 make ui          # esbuild → www/app.js
@@ -269,14 +269,13 @@ Usage is parsed from the streamed SSE tail via `on_chunk` and written to `lume_u
 in `EDGE_DB` (key **prefix** only, never plaintext). Over-limit requests get `429`
 (rate) / `402` (quota) **before** proxying upstream. Ledger: `GET /api/edge/billing`.
 
-> Production container lume is **0.15.3** (arm64, built from the `work/lume/lume`
-> worktree with `on_chunk`/`hex_decode` and pre-first-byte streaming failover; see
-> `docs/cutover-plan.md`). Billing/observation and stream failover are therefore active
-> in the container. The official v0.15.1 release tarball remains only as the x86
-> Dockerfile fallback, which is why `lume.version` still pins it; Linux x86 CI/vendor
-> uses the committed static `lume-0.15.3-amd64`. tsm-hub still records its own
-> `lume-internal` usage for cost attribution; with all-free models (`cost=0`) there is
-> no double charging.
+> Production container lume is **0.15.3** (built from the `work/lume/lume` worktree
+> with `on_chunk`/`hex_decode` and pre-first-byte streaming failover; see
+> `docs/cutover-plan.md`). Both arm64 and x86 now copy the committed
+> `lume-0.15.3-{arm64,amd64}` binary; the official v0.15.1 tarball is no longer a
+> container fallback. `lume.version` still pins v0.15.1 for the vendor/release
+> fallback path. tsm-hub still records its own `lume-internal` usage for cost
+> attribution; with all-free models (`cost=0`) there is no double charging.
 
 ## Write gate (lume-core)
 
@@ -342,7 +341,7 @@ Dark theme, responsive sidebar, upstream health refreshed automatically every 30
 ## Docker
 
 No host Node is needed in the container: the `Dockerfile` builds in two stages and the runtime is just alpine + the lume binary (uid 10001, non-root), with one process serving static files, SPA fallback, and `/api/*`.
-The lume binary is downloaded as a tarball and SHA256-verified on the **host** by `make docker`. The version and checksum have a **single source of truth** in the root `lume.version` (currently `v0.14.2`); the Makefile, vendor script, Dockerfile build-arg, and CI all read from it, so upgrading means editing one place. The Dockerfile only COPYs and re-verifies with the passed SHA — zero network dependency at build time (the apk CDN / GitHub in the VM are often TLS-reset), with consistent behavior locally and in CI.
+`make docker` builds a one-layer `lume-bin:0.15.3-{arm64,amd64}` COPY source from the committed binary via `scripts/build_lume_base.sh`; no release tarball is downloaded and no `TARGETARCH` override happens at runtime. The legacy `Dockerfile` still uses `lume.version` + tarball, but it is outside the `make docker` and CI paths. Builds remain network-free apart from the Alpine package index (the VM's apk CDN / GitHub are often TLS-reset).
 
 ```bash
 make docker        # → http://127.0.0.1:19070

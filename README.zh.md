@@ -206,10 +206,10 @@ LLM 应用/客户端  --X-Api-Key / Authorization: Bearer: sk-tr-…-->  Lume /v
 > ✅ **流式（lume ≥ v0.14.1）**：`/v1/*` 用 `proxy_stream` 信封——Lume 连上游、
 > **读一块写一块**（真流式，不缓冲整响应）。`stream:true` 的 SSE 逐块到达
 > （首字节更快、内存 O(块)），OpenAI 客户端按正常 event-stream 消费。
-> 生产容器现为 **0.15.3**（arm64，由 `work/lume/lume` 工作树编译，含
+> 生产容器现为 **0.15.3**（由 `work/lume/lume` 工作树编译，含
 > `on_chunk`/`hex_decode` 与首帧前流式 failover，见 `docs/cutover-plan.md`）。
-> 官方 v0.15.1 release 仅作 x86 Dockerfile 兜底，故 `lume.version` 仍锁它；
-> Linux x86 的 CI/vendor 使用仓库自带静态 `lume-0.15.3-amd64`。
+> arm64 与 x86 容器都直接复制仓库自带的 `lume-0.15.3-{arm64,amd64}`，
+> 官方 v0.15.1 不再是容器兜底；`lume.version` 仍锁它供 vendor/release 回退路径使用。
 > 早于 v0.14.1 的 lume 无 `proxy_stream` 信封，`/v1/*` 回退为非流式（等完整
 > 响应一次性返回，功能可用但非 token 级）；长生成靠 `timeout: 300s` 兜底。
 >
@@ -331,11 +331,11 @@ docker compose up -d   # 环境变量变更，无需重建镜像
 
 容器里不需要宿主 Node：`Dockerfile` 两段构建，runtime 只有 alpine + lume 二进制
 （uid 10001，非 root），一个进程负责静态文件、SPA 回退和 `/api/*`。
-lume 二进制由 `make docker` 在**宿主侧**下载 tarball 并校验 SHA256。版本与
-校验和的**唯一数据源**是根目录 `lume.version`（当前 `v0.14.2`），Makefile、
-vendor 脚本、Dockerfile build-arg、CI 都从它读取，升级只改这一处。Dockerfile
-只 COPY + 用传入的 SHA 二次校验——构建期零网络依赖（VM 内 apk CDN / GitHub
-常被 TLS 重置），本机与 CI 行为一致。
+`make docker` 用 `scripts/build_lume_base.sh` 从仓库自带二进制打一个
+`lume-bin:0.15.3-{arm64,amd64}` 一层镜像作为 COPY 源；不再下载 release tarball，
+也不在运行时按 `TARGETARCH` 覆盖。旧 `Dockerfile` 仍走 `lume.version` + tarball，
+但已不在 `make docker` / CI 路径。构建期除 Alpine 包索引外零网络依赖
+（VM 内 apk CDN / GitHub 常被 TLS 重置），本机与 CI 行为一致。
 
 ```bash
 make docker        # → http://127.0.0.1:19070
