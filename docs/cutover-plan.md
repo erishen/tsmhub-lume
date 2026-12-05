@@ -302,8 +302,10 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > 验证：mock 主候选 429 → 备候选 200；3 次 429 后主候选熔断，第 4 次不再打主候选；
 > 两候选全 429 → 502 `upstream_exhausted`。回归脚本 `scripts/test_stream_failover.sh`
 > （`make test-stream-failover`，已纳入 `test-local`）覆盖这三条；旧版 lume 无
-> `targets/on_attempt` 时自动 SKIP。`api.lume` 同时保留单 url 字段，保证 CI / x86
-> 官方 0.15.1 走首候选不 500（但不会 failover）。
+> `targets/on_attempt` 时自动 SKIP。`api.lume` 同时保留单 url 字段，保证旧版
+> lume 走首候选不 500（但不会 failover）。仓库自带静态 `lume-0.15.3-amd64`，
+> Linux x86 的 `make vendor` / CI 优先用它，因此 CI 也能实跑 failover，而不再
+> 落到官方 0.15.1 的降级路径。
 >
 > **工具执行面迁移（已部署，提交 `b921765`/`019788c`）**：
 > 实抓 `/v1/tools` 37 项，但真正被 agent-httpd router 代理的只有 4 项
@@ -448,7 +450,9 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   `/api/health` = 18 providers / 15 enabled / 13 observed，容器 healthy。
   回滚镜像保留为 `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
 - **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`；
-  x86 仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
+  x86 容器仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
   `scripts/build_lume_base.sh` 从本地二进制构建 `lume-bin:0.15.3-arm64`，
   不再借用 0.15.1 标签。注意：当前 `vendor/lume/*.tar.gz` 仍是 11-23 的旧包，
   与 `lume.version` 的 0.15.1 pin 不一致，x86 走 `make docker` 前需先刷新 tarball。
+  CI / 本机 x86 的 `make vendor` 已改为优先使用仓库静态 `lume-0.15.3-amd64`，
+  与容器 x86 的 0.15.1 路径分开：前者跑回归，后者仅构建兜底镜像。
