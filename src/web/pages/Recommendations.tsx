@@ -8,7 +8,14 @@ export function RecommendationsPage() {
   const { data, error, loading, reload } = useLoad<any>(() => API.listRecommendations())
   if (loading && !data) return <Spinner />
   if (error) return <ErrorBox error={error} onRetry={reload} />
-  const rows = arr(data, 'scenarios')
+  const scenarios = arr(data, 'scenarios')
+  // 上游把场景和它的 top 模型一起返回；本地 fallback 同形状。拍平成模型级表格，
+  // 每行带上场景标签，避免把 scenario 对象当成模型行渲染出一片“—”。
+  const rows = scenarios.flatMap((s: any) => {
+    const label = `${g(s, 'icon', '')} ${g(s, 'name', g(s, 'id', '—'))}`.trim()
+    const ms = arr(s, 'models')
+    return ms.length ? ms.map((m: any) => ({ ...m, _scenario: label })) : [{ ...s, _scenario: label }]
+  })
   return (
     <>
       <Panel title="模型推荐">
@@ -21,6 +28,7 @@ export function RecommendationsPage() {
       <Panel title="推荐场景">
         <Table
           columns={[
+            { title: '场景', render: (r) => <span className="wrap">{String(g(r, '_scenario', '—'))}</span> },
             { title: 'ID', render: (r) => <code>{String(g(r, 'id', '—'))}</code> },
             { title: 'Provider', render: (r) => String(g(r, 'provider', '—')) },
             { title: '用途', render: (r) => <span className="wrap">{String(g(r, 'purpose', '—'))}</span> },
