@@ -303,6 +303,19 @@ describe('ProvidersPage', () => {
     expect(post?.body).toMatchObject({ name: 'Tertiary', base_url: 'https://x/v1', models: ['smart', 'cheap'], weight: 1, priority: 1 })
   })
 
+  it('停用/启用 Provider：只提交 id 与 enabled，保留其余字段', async () => {
+    const { calls } = installFetch((url, init) => {
+      if (baseOf(url) === '/api/providers' && init?.method === 'POST') return jsonResponse({ ok: true })
+      return jsonResponse(providersBody)
+    })
+    render(<ProvidersPage role="agent_operator" />)
+    await screen.findByText('Primary')
+    fireEvent.click(screen.getAllByRole('button', { name: '启用' })[0])
+    await screen.findByText('操作成功')
+    const post = calls.find((c) => c.method === 'POST' && baseOf(c.url) === '/api/providers')
+    expect(post?.body).toEqual({ id: 'p2', enabled: true })
+  })
+
   it('删除 Provider：confirm 后 DELETE /api/providers/p1?role=…', async () => {
     const { calls } = installFetch((url, init) => {
       if (baseOf(url).startsWith('/api/providers/') && init?.method === 'DELETE') return jsonResponse({ ok: true })
