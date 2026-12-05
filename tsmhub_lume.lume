@@ -10,7 +10,7 @@
 //   GET    /api/providers            上游 Provider 列表
 //   POST   /api/providers            新增/更新 Provider（execute）
 //   POST   /api/providers/probe      探测模型（execute）
-//   DELETE /api/providers/:id        删除 Provider（approve）
+//   DELETE /api/providers/:id        删除 Provider（execute）
 //   GET    /api/settings /api/providers /routes /keys /usage /observability /audit-logs ...
 //   POST   /api/chat                 可选 Playground（TSM_CLIENT_KEY）
 //   POST   /react/api/chat           lume 原生 agent 聊天（框架层拦截，脚本不注册；
@@ -236,7 +236,9 @@ post "/api/providers", (req) => {
 
 delete "/api/providers/:id", (req) => {
   if (!guard.mgmt_allowed(req)) { return { status: 403, type: "application/json", body: stringify({ ok: false, error: "管理 API 仅允许本机回环访问" }) }; }
-  let g = guard.check(req, "approve");
+  // Provider 删除是控制台日常操作（新增/编辑/删除同一角色闭环），走 execute；
+  // 其它不可逆操作（删 Key/路由、清用量/记忆）仍保持 approve + human_admin。
+  let g = guard.check(req, "execute");
   if (not get(g, "allowed", false)) { return deny(g); }
   let id = seg(str(get(req.params, "id", "")));
   if (admin.is_local("providers")) { return admin.del_provider(id); }

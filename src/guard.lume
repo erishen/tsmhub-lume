@@ -2,7 +2,7 @@
 //
 // tsm-hub 的写操作分两类：
 //   execute  有副作用但可重跑（改 Provider / 路由 / Key、刷新模型、探测）
-//   approve  不可逆（删 Provider / Key / 路由、清空用量 / 记忆、改全局设置）
+//   approve  不可逆（删 Key / 路由、清空用量 / 记忆、改全局设置）
 //
 // 闸门模式由 TSM_WRITE_GATE 控制：
 //   off       不校验（本机/单人开发，默认）
