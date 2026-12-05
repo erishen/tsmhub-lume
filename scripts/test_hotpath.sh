@@ -191,7 +191,45 @@ else
   echo "OK: no _sig/_effprio in read responses"
 fi
 
-echo ">> 5) config.json rewrite invalidates cache immediately"
+echo ">> 5) key model allowlist is enforced on /v1"
+TOKEN2="sk-tr-hotpath-restricted"
+TOKEN="$TOKEN" TOKEN2="$TOKEN2" DATA_DIR="$DATA_DIR" python3 - <<'PY'
+import hashlib, json, os
+p = os.path.join(os.environ["DATA_DIR"], "config.json")
+c = json.load(open(p))
+c["keys"].append({
+  "id": "restricted", "name": "restricted", "prefix": "sk-tr-hot-res",
+  "hash": hashlib.sha256(os.environ["TOKEN2"].encode()).hexdigest(), "enabled": True,
+  "models": ["x"], "quota": {"rpm": 0, "daily_tokens": 0, "max_cost_usd": 0},
+  "created_at": "2026-01-01T00:00:00Z", "expires_at": "0001-01-01T00:00:00Z",
+})
+json.dump(c, open(p, "w"))
+PY
+post_as() { # $1=token $2=json -> $CODE, body in $RESP
+  CODE="$(curl -s --noproxy '*' -o "$RESP" -w '%{http_code}' --max-time 15 \
+    -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+    -d "$2" "$BASE/v1/chat/completions" || echo 000)"
+}
+post_as "$TOKEN2" '{"model":"y","messages":[{"role":"user","content":"hi"}]}'
+if [ "$CODE" = "403" ] && grep -q 'model_not_allowed' "$RESP"; then
+  echo "OK: restricted key rejected for model y (403 model_not_allowed)"
+else
+  echo "FAIL: expected 403 model_not_allowed for y, got HTTP $CODE" >&2; fail=1
+fi
+post_as "$TOKEN2" '{"messages":[{"role":"user","content":"hi"}]}'
+if [ "$CODE" = "403" ]; then
+  echo "OK: restricted key rejected for auto-routing (empty model)"
+else
+  echo "FAIL: expected 403 for empty model, got HTTP $CODE" >&2; fail=1
+fi
+post_as "$TOKEN2" '{"model":"x","messages":[{"role":"user","content":"hi"}]}'
+if [ "$CODE" = "200" ]; then
+  echo "OK: restricted key still allows whitelisted model x"
+else
+  echo "FAIL: expected 200 for whitelisted x, got HTTP $CODE" >&2; head -c 300 "$RESP" >&2; echo >&2; fail=1
+fi
+
+echo ">> 6) config.json rewrite invalidates cache immediately"
 TOKEN="$TOKEN" DATA_DIR="$DATA_DIR" python3 - <<'PY'
 import json, os
 p = os.path.join(os.environ["DATA_DIR"], "config.json")
@@ -206,7 +244,7 @@ else
   echo "FAIL: expected 401 after disabling key, got HTTP $CODE" >&2; fail=1
 fi
 
-echo ">> 6) no temp markers written back into config.json"
+echo ">> 7) no temp markers written back into config.json"
 if grep -q '_effprio' "$DATA_DIR/config.json"; then
   echo "FAIL: _effprio leaked into config.json" >&2; fail=1
 else
