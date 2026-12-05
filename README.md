@@ -85,6 +85,8 @@ make test        # static gate: lume --check + tsc + esbuild + vitest (no runtim
 make test-fe     # frontend unit tests only (vitest, jsdom)
 make test-local  # static gate + self-contained smoke + /v1 hot-path regression on a temp instance
 make test-hotpath # /v1 hot-path regression only (temp instance + mock upstream, auto-cleanup)
+make docker      # build image + (re)start the container; arm64 uses the local lume base
+                 # (scripts/build_lume_base.sh), x86 builds it from the release tarball
 make check       # lume --check: syntax + types
 make typecheck   # tsc --noEmit
 make ui          # esbuild → www/app.js

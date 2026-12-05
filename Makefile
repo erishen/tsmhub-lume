@@ -31,6 +31,21 @@ export LUME_VERSION LUME_SHA256
 # CDN 与 GitHub 都可能被重置）。
 LUME_LINUX_TGZ := vendor/lume/lume-linux-x64-static.tar.gz
 
+# Dockerfile.clean 的 lume 二进制来源（只作 COPY 源）。
+# 官方 tarball 是 linux-x64-static，arm64 本机无法执行，因此 arm64 用本地
+# 编译的 0.15.0 打一个诚实的基础镜像（运行时由 Dockerfile.clean 覆盖）。
+ARCH := $(shell uname -m)
+ifeq ($(ARCH),arm64)
+LUME_BIN_IMAGE ?= lume-bin:0.15.0-arm64
+DOCKER_PREREQ :=
+DOCKER_LUME_BASE = bash scripts/build_lume_base.sh lume-0.15.0-arm64 $(LUME_BIN_IMAGE)
+else
+LUME_BIN_IMAGE ?= lume-bin:0.15.1
+DOCKER_PREREQ := $(LUME_LINUX_TGZ)
+DOCKER_LUME_BASE = docker build --target lume-bin -t $(LUME_BIN_IMAGE) --build-arg LUME_SHA256=$(LUME_SHA256) .
+endif
+export LUME_BIN_IMAGE
+
 # vendor/lume/ 下的文件全部 gitignored，fresh checkout 里目录不存在；
 # 不先建目录 curl 会以 error 23（写文件失败）退出。
 $(LUME_LINUX_TGZ):
@@ -104,12 +119,13 @@ test-large-body:
 	@bash scripts/test_large_body.sh http://127.0.0.1:19070
 
 # 容器：http://127.0.0.1:19070（容器内 9070，并挂 tsm-hub 网络 alias）。
-docker: $(LUME_LINUX_TGZ)
+docker: $(DOCKER_PREREQ)
 	@bash scripts/guard_expose.sh docker
-	# Dockerfile.clean 依赖本地 lume-bin:0.15.1 基础镜像，先显式构建
-	@docker build --target lume-bin -t lume-bin:0.15.1 \
-	  --build-arg LUME_SHA256=$(LUME_SHA256) .
-	@docker compose up -d --build
+	# 基础镜像（COPY 源）：x86 从 release tarball 构建，arm64 从本地二进制构建
+	@$(DOCKER_LUME_BASE)
+	# 只重建网关自身：mcp-sandbox 等支撑服务需要各自的 arm64 产物，
+	# 缺失时会让整仓 --build 失败，与网关发布无关。
+	@docker compose up -d --build tsmhub-lume
 	@echo "▶ http://127.0.0.1:19070"
 
 docker-logs:
