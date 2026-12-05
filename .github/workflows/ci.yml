@@ -103,6 +103,7 @@ jobs:
             -e LUME_ADMIN_LOCAL=on tsmhub-lume:clean
           sleep 3
           curl -fsS http://127.0.0.1:19070/api/meta | grep -q '"mode"' && echo "✓ clean /api/meta"
+          curl -fsS http://127.0.0.1:19070/api/health | grep -q '"ok":true' && echo "✓ clean /api/health 正文"
           curl -fsS http://127.0.0.1:19070/app.js >/dev/null && echo "✓ clean /app.js"
           docker rm -f tsmhub-lume-clean-test >/dev/null
 

@@ -1,4 +1,4 @@
-# 阶段 3 容器 lume 升级：0.14.2 → 0.15.0（含 on_chunk / hex_decode）
+# 阶段 3 容器 lume 升级：0.14.2 → 0.15.3（含流式 failover）
 FROM tsmhub-lume:dev
 USER root
 RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \

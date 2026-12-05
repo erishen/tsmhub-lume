@@ -8,7 +8,7 @@
 #   4) 401 触发备候选，400/404 作为请求/路由错误直接透传；
 #   5) 连接失败切备候选；全部连接失败返回 502。
 #
-# 旧版 lume（CI 的官方 0.15.1）没有 targets/on_attempt，脚会显式 SKIP，避免误报。
+# 旧版 lume（如官方 0.15.1）没有 targets/on_attempt，脚本会显式 SKIP；CI 有单独断言防止静默降级。
 # 依赖：python3、curl；临时实例和 mock 自动清理。
 set -uo pipefail
 

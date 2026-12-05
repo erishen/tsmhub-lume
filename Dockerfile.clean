@@ -10,7 +10,7 @@ FROM ${LUME_BIN_IMAGE} AS lume_src
 FROM alpine:3.20 AS runtime
 RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
  && apk add --no-cache curl sqlite-libs
-# arm64 用含 on_chunk/hex_decode 的本地 0.15.0；其它架构保留基础镜像里的官方二进制
+# arm64 用仓库自带 0.15.3（含流式 failover）；其它架构保留基础镜像里的官方二进制
 # （能启动，但流式观测/首字节指标会自动降级，不会崩）。
 ARG TARGETARCH=arm64
 COPY --from=lume_src /usr/local/bin/lume /usr/local/bin/lume
@@ -30,5 +30,5 @@ ENV LUME_BIND=0.0.0.0 LUME_PORT=9070 TSM_BASE=http://127.0.0.1:9070 TSM_WRITE_GA
 USER 10001
 EXPOSE 9070
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:9070/api/health >/dev/null || exit 1
+  CMD curl -fsS http://127.0.0.1:9070/api/health | grep -q '"ok":true' || exit 1
 CMD ["/usr/local/bin/lume", "tsmhub_lume.lume"]

@@ -80,8 +80,8 @@ else
     *) echo "✗ 不支持的架构：$(uname -m)" >&2; exit 1 ;;
   esac
 
-  # Linux x86：优先用仓库自带的 0.15.3（含流式 failover）。CI 的官方
-  # 0.15.1 不认识 targets/on_attempt，跑回归会静默降级；这里换成同源二进制，
+  # Linux x86：优先用仓库自带的 0.15.3（含流式 failover）。若回退到官方
+  # 0.15.1，它不认识 targets/on_attempt，跑回归会静默降级；这里换成同源二进制，
   # 让 CI 也真正覆盖新语义。静态链接，不依赖 runner 的 musl/glibc 版本。
   LOCAL_AMD64="$ROOT/lume-0.15.3-amd64"
   if [ "$os" = "linux" ] && [ "$carch" = "x64" ] && [ -x "$LOCAL_AMD64" ] \
