@@ -1,3 +1,6 @@
+# DEPRECATED (2026-12-05): production and CI use Dockerfile.clean. This legacy
+# two-stage file requires a manually staged vendor/lume/*-static.tar.gz and is
+# not referenced by make docker or the workflows.
 # syntax=docker/dockerfile:1
 # tsmhub-lume —— Lume BFF + React 控制台镜像
 #
