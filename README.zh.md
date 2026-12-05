@@ -206,10 +206,10 @@ LLM 应用/客户端  --X-Api-Key / Authorization: Bearer: sk-tr-…-->  Lume /v
 > ✅ **流式（lume ≥ v0.14.1）**：`/v1/*` 用 `proxy_stream` 信封——Lume 连上游、
 > **读一块写一块**（真流式，不缓冲整响应）。`stream:true` 的 SSE 逐块到达
 > （首字节更快、内存 O(块)），OpenAI 客户端按正常 event-stream 消费。
-> ⚠️ 2026-11-28 起生产容器已升级到 **0.15.0**（由 `work/lume/lume` 工作树编译，含
-> `on_chunk`/`hex_decode` 框架改动，见 `Dockerfile.cutover` / `docs/cutover-plan.md`）。
-> 官方 v0.15.0 release 不含这些改动，故 `lume.version` 仍锁 v0.14.2 供 CI/vendor
-> 下载路径使用——改动发布到官方 release 前请勿改该版本。
+> 生产容器现为 **0.15.3**（arm64，由 `work/lume/lume` 工作树编译，含
+> `on_chunk`/`hex_decode` 与首帧前流式 failover，见 `docs/cutover-plan.md`）。
+> 官方 v0.15.1 release 仅作 x86 Dockerfile 兜底，故 `lume.version` 仍锁它；
+> Linux x86 的 CI/vendor 使用仓库自带静态 `lume-0.15.3-amd64`。
 > 早于 v0.14.1 的 lume 无 `proxy_stream` 信封，`/v1/*` 回退为非流式（等完整
 > 响应一次性返回，功能可用但非 token 级）；长生成靠 `timeout: 300s` 兜底。
 >
