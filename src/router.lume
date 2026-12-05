@@ -175,6 +175,33 @@ export func pick_with(c, model) {
   };
 }
 
+// agent-httpd / Lume DSL 的 tool 签名用 Lume 类型名（int/float），直接透传会生成
+// {"type":"int"}，这不是合法 JSON Schema：严格的上游（会跑 metaschema 校验的）
+// 会整包 400 "invalid JSON schema for tool ..."。网关转发前把类型名归一化。
+func fix_schema_type(m) {
+  let t = str(get(m, "type", ""));
+  if (t == "int") { put(m, "type", "integer"); }
+  else if (t == "float") { put(m, "type", "number"); }
+}
+
+func normalize_tool_schemas(body) {
+  for (tl in get(body, "tools", [])) {
+    let ps = get(get(tl, "function", {}), "parameters", {});
+    fix_schema_type(ps);
+    let props = get(ps, "properties", {});
+    for (k in keys(props)) {
+      let p = get(props, k, {});
+      fix_schema_type(p);
+      // 目前工具参数最多两层（对象参数 + items），不做通用递归。
+      for (k2 in keys(get(p, "properties", {}))) {
+        fix_schema_type(get(get(p, "properties", {}), k2, {}));
+      }
+      let items = get(p, "items", null);
+      if (items != null) { fix_schema_type(items); }
+    }
+  }
+}
+
 // OpenAI body → 目标候选的请求（model 替换为候选真实模型，注入 provider key）
 // keep_stream=true 时保留 stream 字段（流式自路由用）
 func to_request_ex(ob, target, keep_stream) {
@@ -184,6 +211,7 @@ func to_request_ex(ob, target, keep_stream) {
     put(body, k, get(ob, k, null));
   }
   put(body, "model", str(get(target, "model", "")));
+  normalize_tool_schemas(body);
 
   let base = str(get(target, "base", ""));
   if (len(base) > 0 and substr(base, len(base) - 1, 1) == "/") {
