@@ -145,7 +145,10 @@ export func ordered_targets_with(c, model) {
     let pid = str(get(t, "provider_id", ""));
     let p = int(get(t, "priority", 100));
     let hrow = get(hm, pid, null);
-    let ok = hrow != null and bool(get(hrow, "_healthy", false));
+    // 没有健康记录 = 从未探测/从未失败，必须视为健康。之前把 null 当 false，
+    // 新加的 provider 会一直落在 cooling 池，只有全体熔断时才会被选中。
+    let ok = true;
+    if (hrow != null) { ok = bool(get(hrow, "_healthy", false)); }
     let half = hrow != null and bool(get(hrow, "_half", false));
     if (!ok) {
       push(cooling, mark_target(t, 999999));
