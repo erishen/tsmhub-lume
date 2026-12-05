@@ -119,8 +119,17 @@ export func snapshot_map() {
   for (r in raw) {
     let pid = str(get(r, "provider_id", ""));
     let du = int(get(r, "down_until", 0));
-    put(r, "_healthy", du <= ts ? 1 : 0);
-    put(r, "_half", (du > 0 and du <= ts) ? 1 : 0);
+    // 失败计数已过 TTL 衰减为 0 时，残留的 down_until 不应再把 provider
+    // 钉在半开池：否则它永远吃 +penalty，优先级再高也轮不到探测。
+    let stale = false;
+    let lf = int(get(r, "last_fail", 0));
+    if (du > 0 and du <= ts and lf > 0 and ts - lf >= failure_ttl()) { stale = true; }
+    let healthy = 1;
+    if (du > ts and !stale) { healthy = 0; }
+    put(r, "_healthy", healthy);
+    let half = 0;
+    if (du > 0 and du <= ts and !stale) { half = 1; }
+    put(r, "_half", half);
     put(out, pid, r);
   }
   return out;
