@@ -152,6 +152,16 @@ export function ProvidersPage({ role }: { role: string }) {
                     编辑
                   </button>
                   <button
+                    className="btn sm"
+                    disabled={act.busy}
+                    onClick={() => {
+                      const id = String(g(r, 'id', ''))
+                      act.run(() => API.createProvider({ id, enabled: !g(r, 'enabled') }, role), reload)
+                    }}
+                  >
+                    {g(r, 'enabled') ? '停用' : '启用'}
+                  </button>
+                  <button
                     className="btn danger sm"
                     disabled={act.busy}
                     onClick={() => {

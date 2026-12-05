@@ -10,6 +10,7 @@ export function KeysPage({ role }: { role: string }) {
   const act = useAction(role)
   const [form, setForm] = useState(false)
   const [revealed, setRevealed] = useState('')
+  const [note, setNote] = useState('')
   const [edit, setEdit] = useState<null | { id: string; name: string; models: string; max_tokens: string; max_cost_usd: string; daily_tokens: string; rpm: string }>(null)
   const [f, setF] = useState({ name: '', models: '', max_tokens: '', max_cost_usd: '', daily_tokens: '', rpm: '' })
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
@@ -39,7 +40,10 @@ export function KeysPage({ role }: { role: string }) {
         setForm(false)
         reload()
         const plain = g(res, 'key')
-        if (plain) setRevealed(`新建 Key（仅显示一次，请立即复制）：${plain}`)
+        if (plain) {
+          setRevealed(plain)
+          setNote('')
+        }
       },
     )
   }
@@ -54,8 +58,31 @@ export function KeysPage({ role }: { role: string }) {
       }
     >
       {act.msg && <div className={act.msg.startsWith('操作失败') ? 'notice err' : 'notice ok'}>{act.msg}</div>}
-      {revealed && <div className="notice ok">{revealed}</div>}
-      {form && (        <form className="form" onSubmit={submit}>
+      {revealed && (
+        <div className="notice ok">
+          新建 Key（仅显示一次，请立即复制）：<code>{revealed}</code>{' '}
+          <button
+            className="btn sm"
+            type="button"
+            onClick={() => {
+              const clip = navigator.clipboard
+              if (!clip) {
+                setNote('当前环境不支持自动复制，请手动选择上面的 Key。')
+                return
+              }
+              clip.writeText(revealed).then(
+                () => setNote('已复制到剪贴板。'),
+                () => setNote('复制失败，请手动选择上面的 Key。'),
+              )
+            }}
+          >
+            复制
+          </button>
+        </div>
+      )}
+      {note && <div className="notice">{note}</div>}
+      {form && (
+        <form className="form" onSubmit={submit}>
           <label>名称<input value={f.name} onChange={set('name')} required /></label>
           <label>可用模型（逗号，空=不限）<input value={f.models} onChange={set('models')} /></label>
           <label>总 token 额度<input value={f.max_tokens} onChange={set('max_tokens')} type="number" /></label>
@@ -141,9 +168,10 @@ export function KeysPage({ role }: { role: string }) {
                 <button
                   className="btn sm"
                   disabled={act.busy}
-                  onClick={() =>
-                    setRevealed('Key 明文仅在创建时返回一次；服务端只保存哈希，无法重新查看。请新建 Key 并立即复制。')
-                  }
+                  onClick={() => {
+                    setRevealed('')
+                    setNote('Key 明文仅在创建时返回一次；服务端只保存哈希，无法重新查看。请新建 Key 并立即复制。')
+                  }}
                 >
                   明文说明
                 </button>
