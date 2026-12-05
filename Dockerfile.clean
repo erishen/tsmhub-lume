@@ -1,12 +1,19 @@
-# 干净重建：从 1 层的 lume-bin:0.15.1 提取二进制，装运行时依赖，
+# 干净重建：从 1 层的 lume 基础镜像提取二进制，装运行时依赖，
 # 一次性 COPY 全部最新 .lume 源码（避免旧 cutover 累积 129 层触发 max depth）。
+#
+# 基础镜像只作 COPY 源，由 compose/Makefile 选择，避免把 arm64 构建绑在
+# 官方 x64 tag 上：x86 用 lume-bin:0.15.1（来自 Dockerfile 的 release tarball），
+# arm64 用本地 lume-bin:0.15.0-arm64（见 scripts/build_lume_base.sh）。
+ARG LUME_BIN_IMAGE=lume-bin:0.15.1
+FROM ${LUME_BIN_IMAGE} AS lume_src
+
 FROM alpine:3.20 AS runtime
 RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
  && apk add --no-cache curl sqlite-libs
-# arm64 用含 on_chunk/hex_decode 的本地 0.15.0；其它架构退回官方 0.14.2
+# arm64 用含 on_chunk/hex_decode 的本地 0.15.0；其它架构保留基础镜像里的官方二进制
 # （能启动，但流式观测/首字节指标会自动降级，不会崩）。
 ARG TARGETARCH=arm64
-COPY --from=lume-bin:0.15.1 /usr/local/bin/lume /usr/local/bin/lume
+COPY --from=lume_src /usr/local/bin/lume /usr/local/bin/lume
 COPY lume-0.15.0-arm64 /tmp/lume-arm64
 RUN if [ "$TARGETARCH" = "arm64" ]; then cp /tmp/lume-arm64 /usr/local/bin/lume; fi \
  && chmod 755 /usr/local/bin/lume \
