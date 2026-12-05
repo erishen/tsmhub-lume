@@ -37,7 +37,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       SANDBOX_ADDR: ":8000"
-      SANDBOX_TIMEOUT_SECONDS: "30"
+      # 宿主 Docker 冷启动慢时（本机 OrbStack 约 50s/次），30s 会先超时；
+      # 请求仍可显式传更小的 timeout，执行容器的内存/CPU/PID 限制不变。
+      SANDBOX_TIMEOUT_SECONDS: "120"
       SANDBOX_MEMORY_MB: "512"
       SANDBOX_CPUS: "1"
       SANDBOX_MAX_OUTPUT_KB: "100"
