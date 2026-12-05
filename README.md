@@ -260,6 +260,7 @@ per-key limits. Defaults are **free + unlimited** (zero behavior change) — opt
 
 ```
 LUME_RPM             requests/minute per key (0 = unlimited)
+LUME_STREAM_TIMEOUT  total stream budget in seconds (default 300, clamp 10..3600)
 LUME_DAILY_TOKENS    daily token cap per key (0 = unlimited)
 LUME_DAILY_COST      daily USD cap per key in millicents (0 = unlimited)
 LUME_PRICE_IN / OUT  prompt/completion price per 1K (default 0 = free models)
