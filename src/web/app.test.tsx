@@ -10,6 +10,7 @@ import {
   OverviewPage, ProvidersPage, RoutesPage, KeysPage, BalancesPage,
   ModelsPage, RecommendationsPage, SettingsPage, MemoryPage, App,
 } from './app'
+import { PlaygroundPage } from './pages/Playground'
 
 beforeEach(() => {
   localStorage.clear()
@@ -503,6 +504,33 @@ describe('BalancesPage / ModelsPage / RecommendationsPage / SettingsPage', () =>
     expect(await screen.findByText('m-rec')).toBeTruthy()
     expect(screen.getByText('10')).toBeTruthy() // total_models
     expect(screen.getByText('模型推荐')).toBeTruthy()
+  })
+
+  it('PlaygroundPage 发送消息、渲染 markdown 并展示 usage', async () => {
+    const { calls } = installFetch((url) => {
+      if (baseOf(url) === '/api/models') return jsonResponse({ models: [{ id: 'm1' }] })
+      if (baseOf(url) === '/api/routes') return jsonResponse({ routes: [{ model: 'chat' }] })
+      if (baseOf(url) === '/api/chat') {
+        return jsonResponse({
+          model: 'chat',
+          choices: [{ message: { content: '**hi** there' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        })
+      }
+      return jsonResponse({}, 404)
+    })
+    const meta: any = {
+      service: 's', upstream: 'u',
+      gate: { mode: 'off', chain: [], roles: [], execute_action: '', approve_action: '' },
+      playground: { client_key: true },
+    }
+    render(<PlaygroundPage meta={meta} />)
+    fireEvent.change(screen.getByPlaceholderText('输入一条消息…'), { target: { value: 'hello' } })
+    fireEvent.click(screen.getByText('发送'))
+    expect(await screen.findByText('hi')).toBeTruthy()
+    expect(await screen.findByText(/prompt 10 \/ completion 5/)).toBeTruthy()
+    const chatCall = calls.find((c) => c.url === '/api/chat')
+    expect(chatCall?.body.messages).toEqual([{ role: 'user', content: 'hello' }])
   })
 
   it('SettingsPage 渲染设置只读字段与表单', async () => {
