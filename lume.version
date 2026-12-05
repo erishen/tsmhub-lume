@@ -6,9 +6,8 @@
 #
 # 2026-12-05：本地工作树 0.15.3 增加了流式首帧前多候选 failover
 # （proxy_stream.targets / on_attempt），arm64 容器用 lume-0.15.3-arm64；
-# 官方 v0.15.1 仍是 x64 容器 tarball 的 pin，待上游发版后统一；
-# Linux x86 的 make vendor / CI 用仓库 lume-0.15.3-amd64（静态链接），
-# 以便真跑流式 failover 回归，而不是静默落到 0.15.1 的单候选路径。
+# 官方 v0.15.1 只作 Dockerfile.clean 的基础镜像兜底；运行时 arm64/amd64 都由
+# 仓库自带 0.15.3 覆盖（x86 为全静态 musl），不再落回单候选路径。
 # LUME_CORE_TAG 指 lume-core 的 release tag（与 lume 版本号不同步，取最新发布）。
 LUME_VERSION=v0.15.1
 LUME_SHA256=532085503a7a01c750a3d9d4a2c9fae33bea4373c7f81e48338951543f365dcc

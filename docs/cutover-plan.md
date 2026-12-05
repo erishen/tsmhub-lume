@@ -450,10 +450,9 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   `lume-0.15.3-arm64`）。生产流式冒烟 `agnes-2.5-flash` 返回 200 SSE，
   `/api/health` = 18 providers / 15 enabled / 14 observed，容器 healthy。
   回滚镜像保留为 `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
-- **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`；
-  x86 容器仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
-  `scripts/build_lume_base.sh` 从本地二进制构建 `lume-bin:0.15.3-arm64`，
-  不再借用 0.15.1 标签。注意：当前 `vendor/lume/*.tar.gz` 仍是 11-23 的旧包，
-  与 `lume.version` 的 0.15.1 pin 不一致，x86 走 `make docker` 前需先刷新 tarball。
-  CI / 本机 x86 的 `make vendor` 已改为优先使用仓库静态 `lume-0.15.3-amd64`，
-  与容器 x86 的 0.15.1 路径分开：前者跑回归，后者仅构建兜底镜像。
+- **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`，
+  但它只作兜底 COPY 源。运行时 arm64/amd64 都由 Dockerfile 用仓库自带 0.15.3
+  覆盖：arm64 为 musl 动态链接，amd64 为全静态 musl；官方 tarball 不再进入
+  运行时。当前 `vendor/lume/*.tar.gz` 仍是 11-23 的旧包，只影响兜底基础镜像，
+  不再影响生产行为；x86 的 CI / `make vendor` 与容器都使用
+  `lume-0.15.3-amd64`，因此 failover 回归和实际运行语义一致。
