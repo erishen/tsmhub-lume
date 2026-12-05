@@ -12,6 +12,11 @@ ARG TARGETARCH
 ARG LUME_BIN_IMAGE=lume-bin:0.15.3-${TARGETARCH}
 FROM ${LUME_BIN_IMAGE} AS lume_src
 
+# 整个 build context 只 COPY 这一次。OrbStack buildkit 对多个并发 COPY 读
+# 同一 context 有 checksum 竞态（EOF/NotFound），源码分发改走跨 stage COPY。
+FROM alpine:3.20 AS src
+COPY . /src
+
 FROM alpine:3.20 AS runtime
 RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
  && apk add --no-cache curl sqlite-libs
@@ -22,10 +27,10 @@ RUN chmod 755 /usr/local/bin/lume \
  && adduser -S -D -H -u 10001 -G lume lume \
  && mkdir -p /app/www /app/.data
 WORKDIR /app
-COPY www/ ./www/
-COPY tsmhub_lume.lume ./
-COPY src ./src
-COPY vendor/lume-core ./vendor/lume-core
+COPY --from=src /src/www ./www
+COPY --from=src /src/tsmhub_lume.lume ./
+COPY --from=src /src/src ./src
+COPY --from=src /src/vendor/lume-core ./vendor/lume-core
 RUN chown -R 10001:10001 /app
 ENV LUME_BIND=0.0.0.0 LUME_PORT=9070 TSM_BASE=http://127.0.0.1:9070 TSM_WRITE_GATE=off
 USER 10001
