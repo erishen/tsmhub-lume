@@ -1,17 +1,31 @@
 #!/usr/bin/env bash
 # scripts/test_hotpath.sh -- /v1 hot-path regression (self-contained, no real upstream)
 #
-# Covers three failure modes that "look fine" until they don't:
+# Covers four failure modes that "look fine" until they don't:
 #   1) empty health table (fresh deploy / restart) must still select a probe
 #      provider instead of returning 502 for every request;
 #   2) rewriting config.json on disk must invalidate cfg_cache immediately
 #      (disable a key -> next request 401, no restart);
 #   3) usage from both streaming and non-streaming responses must land in the
-#      billing + edge ledgers without altering the response body.
+#      billing + edge ledgers without altering the response body;
+#   4) read endpoints must not rewrite config.json nor leak internal markers
+#      (_sig / _effprio) into responses.
 #
 # Deps: python3 (stdlib mock), curl. Temp instance + mock are cleaned up.
 # Usage: bash scripts/test_hotpath.sh
 set -uo pipefail
+
+# Hermetic run: the temp instance must not inherit real credentials from the
+# developer shell or CI. client_auth falls back to TSM_CLIENT_KEY, providers
+# read TSM_HUB_KEY_*, and admin endpoints honour TSM_ADMIN -- none of them
+# should ever reach a mock-upstream test process.
+for v in TSM_ADMIN TSM_ADMIN_FILE TSM_CLIENT_KEY TSM_LUME_AUTH LLM_API_KEY \
+         PEER_SHARED PEERS HTPASSWD_FILE LUME_SELF_ROUTE_KEYS LUME_STREAM_KEYS; do
+  unset "$v" 2>/dev/null || true
+done
+for v in $(env | sed -n 's/^\(TSM_HUB_KEY_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  unset "$v" 2>/dev/null || true
+done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LUME="$ROOT/vendor/lume/bin/lume"
@@ -135,7 +149,27 @@ else
   echo "FAIL: stream ledger mismatch billing=$B edge=$E (want 3080)" >&2; fail=1
 fi
 
-echo ">> 3) config.json rewrite invalidates cache immediately"
+echo ">> 3) read endpoints must not persist or leak internal markers"
+SNAP_BEFORE="$(shasum -a 256 "$DATA_DIR/config.json" | cut -d' ' -f1)"
+READ_CODES=""
+for ep in overview settings providers routes keys mcps external-tools; do
+  READ_CODES="$READ_CODES $(curl -s --noproxy '*' --max-time 8 -o "$TMPDIR_H/r_$ep.json" \
+    -w "$ep:%{http_code}" "$BASE/api/$ep")"
+done
+echo "  read codes:$READ_CODES"
+SNAP_AFTER="$(shasum -a 256 "$DATA_DIR/config.json" | cut -d' ' -f1)"
+if [ "$SNAP_BEFORE" != "$SNAP_AFTER" ]; then
+  echo "FAIL: a read endpoint rewrote config.json" >&2; fail=1
+else
+  echo "OK: read sweep left config.json byte-identical"
+fi
+if grep -q '"_sig"\|_effprio' "$TMPDIR_H"/r_*.json 2>/dev/null; then
+  echo "FAIL: internal markers leaked in a read response" >&2; fail=1
+else
+  echo "OK: no _sig/_effprio in read responses"
+fi
+
+echo ">> 4) config.json rewrite invalidates cache immediately"
 TOKEN="$TOKEN" DATA_DIR="$DATA_DIR" python3 - <<'PY'
 import json, os
 p = os.path.join(os.environ["DATA_DIR"], "config.json")
@@ -150,7 +184,7 @@ else
   echo "FAIL: expected 401 after disabling key, got HTTP $CODE" >&2; fail=1
 fi
 
-echo ">> 4) no temp markers written back into config.json"
+echo ">> 5) no temp markers written back into config.json"
 if grep -q '_effprio' "$DATA_DIR/config.json"; then
   echo "FAIL: _effprio leaked into config.json" >&2; fail=1
 else
