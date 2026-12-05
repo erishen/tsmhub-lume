@@ -43,7 +43,7 @@ endif
 DOCKER_PREREQ :=
 DOCKER_LUME_BASE = bash scripts/build_lume_base.sh $(LUME_BIN) $(LUME_BIN_IMAGE)
 
-.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test
+.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-stream-head-budget test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test
 
 vendor:
 	@bash scripts/vendor_lume.sh
@@ -84,6 +84,11 @@ test-hotpath:
 test-stream-failover:
 	@bash scripts/test_stream_failover.sh
 
+# 流式候选首字节预算：慢主候选按份额让位备候选；响应头后的慢 body 不被截断。
+# 旧版 lume 自动 SKIP。
+test-stream-head-budget:
+	@bash scripts/test_stream_head_budget.sh
+
 # sandbox-proxy 的 linux 二进制必须在 docker build 前生成；build.sh 会按本机
 # GOARCH 交叉编译（arm64 Mac / x86 CI 都适用）。
 sandbox-proxy:
@@ -103,6 +108,7 @@ test-local: test
 	@bash scripts/smoke_local.sh
 	@bash scripts/test_hotpath.sh
 	@bash scripts/test_stream_failover.sh
+	@bash scripts/test_stream_head_budget.sh
 
 run: ui
 	@bash scripts/guard_expose.sh local
