@@ -452,9 +452,11 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   6s 总预算下 4s 慢主候选在 3s 让位、备候选 200；4s 慢 body 完整读到
   `[DONE]` 而非在 3s 截断。已并入 `make test-local`。
 - **部署状态**：2026-12-05 首字节预算 + `LUME_STREAM_TIMEOUT` 版本重建
-  （`tsmhub-lume:dev` = `0646127031ed`），容器 `c84e56a7005d` healthy，
+  （`tsmhub-lume:dev` = `fbc9d45ad9cd`），容器 `8eba66a5435c` healthy，
   `make smoke` 全 200；compose 已把 `LUME_STREAM_TIMEOUT` 默认 300 注入。
-  上一版为 `61cf2cf47c57` / `71831eb8c9a0...`（均保留为回滚点）。以下为更早的构建链状态：
+  该版还把流式/非流式观测写入包进 `try`：SQLite/审计失败只丢统计，
+  不会让已成功的上游响应变成 500 或截断 SSE。上一版为
+  `0646127031ed` / `61cf2cf47c57` / `71831eb8c9a0...`（均保留为回滚点）。以下为更早的构建链状态：
   已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `b6096d0e3a20`，
   容器内 `lume 0.15.3`；arm64 基础镜像由 `scripts/build_lume_base.sh` 从仓库
   自带 `lume-0.15.3-arm64` 构建）。该次重建同时启用了校验响应正文
