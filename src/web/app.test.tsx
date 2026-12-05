@@ -259,7 +259,7 @@ const providersBody = {
 const routesBody = {
   ok: true,
   routes: [
-    { model: 'smart', strategy: 'failover', targets: [{ provider_id: 'p1', weight: 1, priority: 1 }], remark: 'main' },
+    { model: 'smart', strategy: 'failover', targets: [{ provider_id: 'p1', model: 'm1', weight: 3, priority: 2 }], remark: 'main' },
   ],
 }
 
@@ -347,7 +347,7 @@ describe('RoutesPage', () => {
     await screen.findByText('smart')
     fireEvent.click(screen.getByText('+ 新增'))
     fireEvent.change(screen.getByPlaceholderText('smart'), { target: { value: 'cheap' } })
-    fireEvent.change(screen.getByPlaceholderText('p1, p2'), { target: { value: 'p1, p2' } })
+    fireEvent.change(screen.getByPlaceholderText('p1/model-a, p2/model-b'), { target: { value: 'p1/model-a, p2/model-b' } })
     fireEvent.submit(container.querySelector('form') as HTMLFormElement)
     await screen.findByText('操作成功')
     const post = calls.find((c) => c.method === 'POST' && baseOf(c.url) === '/api/routes')
@@ -356,9 +356,26 @@ describe('RoutesPage', () => {
       model: 'cheap',
       strategy: 'failover',
       targets: [
-        { provider_id: 'p1', weight: 1, priority: 1 },
-        { provider_id: 'p2', weight: 1, priority: 2 },
+        { provider_id: 'p1', model: 'model-a', weight: 1, priority: 1 },
+        { provider_id: 'p2', model: 'model-b', weight: 1, priority: 2 },
       ],
+    })
+  })
+
+  it('编辑路由：保留已有 target 的权重与优先级', async () => {
+    const { calls } = installFetch((url, init) => {
+      if (baseOf(url) === '/api/routes' && init?.method === 'POST') return jsonResponse({ ok: true })
+      return jsonResponse(routesBody)
+    })
+    const { container } = render(<RoutesPage role="agent_operator" />)
+    await screen.findByText('smart')
+    fireEvent.click(screen.getAllByText('编辑')[0])
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement)
+    await screen.findByText('操作成功')
+    const post = calls.find((c) => c.method === 'POST' && baseOf(c.url) === '/api/routes')
+    expect(post?.body).toMatchObject({
+      model: 'smart',
+      targets: [{ provider_id: 'p1', model: 'm1', weight: 3, priority: 2 }],
     })
   })
 

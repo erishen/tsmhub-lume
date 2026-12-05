@@ -76,6 +76,18 @@ export function splitList(v: string): string[] {
     .filter(Boolean)
 }
 
+// Route targets accept `provider` or `provider/model`; the optional model is
+// per-target because one route often fans out to providers using different
+// upstream model ids.
+export function parseRouteTargets(v: string, fallbackModel: string) {
+  return splitList(v).map((spec, i) => {
+    const cut = spec.indexOf('/')
+    const provider_id = (cut >= 0 ? spec.slice(0, cut) : spec).trim()
+    const model = (cut >= 0 ? spec.slice(cut + 1) : '').trim() || fallbackModel.trim()
+    return { provider_id, model, weight: 1, priority: i + 1 }
+  })
+}
+
 // ---------- 路由 / 角色 ----------
 
 export function routeFromPath(): RouteKey {
