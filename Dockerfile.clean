@@ -3,7 +3,7 @@
 #
 # 基础镜像只作 COPY 源，由 compose/Makefile 选择，避免把 arm64 构建绑在
 # 官方 x64 tag 上：x86 用 lume-bin:0.15.1（来自 Dockerfile 的 release tarball），
-# arm64 用本地 lume-bin:0.15.0-arm64（见 scripts/build_lume_base.sh）。
+# arm64 用本地 lume-bin:0.15.3-arm64（见 scripts/build_lume_base.sh）。
 ARG LUME_BIN_IMAGE=lume-bin:0.15.1
 FROM ${LUME_BIN_IMAGE} AS lume_src
 
@@ -14,7 +14,7 @@ RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.c
 # （能启动，但流式观测/首字节指标会自动降级，不会崩）。
 ARG TARGETARCH=arm64
 COPY --from=lume_src /usr/local/bin/lume /usr/local/bin/lume
-COPY lume-0.15.0-arm64 /tmp/lume-arm64
+COPY lume-0.15.3-arm64 /tmp/lume-arm64
 RUN if [ "$TARGETARCH" = "arm64" ]; then cp /tmp/lume-arm64 /usr/local/bin/lume; fi \
  && chmod 755 /usr/local/bin/lume \
  && addgroup -S -g 10001 lume \

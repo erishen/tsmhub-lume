@@ -241,6 +241,25 @@ func to_request_ex(ob, target, keep_stream) {
   return { url: base + "/chat/completions", headers: hdrs, body: stringify(body) };
 }
 
+// 流式候选：按健康排序，构造每个候选的完整请求（含 provider key/model）。
+// 交给 proxy_stream 的 targets 列表，由 C 在写客户端响应头前逐个尝试。
+export func stream_candidates_with(c, ob, model) {
+  let out = [];
+  for (t in ordered_targets_with(c, model)) {
+    let target = resolve_of(c, t);
+    if (target == null) { continue; }
+    let rq = to_request_stream(ob, target);
+    push(out, {
+      id: str(get(target, "provider_id", "")),
+      url: str(get(rq, "url", "")),
+      method: "POST",
+      headers: get(rq, "headers", {}),
+      body: str(get(rq, "body", "")),
+    });
+  }
+  return out;
+}
+
 export func pick(model) { return pick_with(cfg(), model); }
 
 export func to_request(ob, target) { return to_request_ex(ob, target, false); }
@@ -264,7 +283,8 @@ func resolve_of(c, t) {
 func resolve(t) { return resolve_of(cfg(), t); }
 
 // 非流式 failover：按健康排序逐候选调用，失败上报健康并切下一个。
-// 流式 failover 尚未实现（SSE 已写出部分无法撤回，与 tsm-hub 断流重试语义不同）。
+// 流式首帧前 failover 由 C 的 proxy_stream.targets 完成（见 stream_candidates_with）；
+// 写响应头之后的中途断流仍无法重试，与 tsm-hub 语义一致。
 export func call_failover_with(c, ob, model) {
   let ts = ordered_targets_with(c, model);
   let attempts = 0;

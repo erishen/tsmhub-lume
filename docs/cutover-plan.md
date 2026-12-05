@@ -44,11 +44,12 @@
 >   failureTTL 惰性衰减、半开 priority 罚分、全熔断时挑一个探测；`router.call_failover`
 >   非流式逐候选切换 + 健康上报。验证：3 次失败后主路从 siliconflow 切 modelscope，
 >   成功后回切；mock 首候选失败 → `attempts=2, failover=true`；影子端到端记录正常。
->   已切主路径（`LUME_SELF_ROUTE=on`）。流式请求的首个非空块也会分类 429/402/401/5xx
->   并上报健康状态机，坏 provider 连续失败后会被熔断，后续请求自动切到健康候选。
->   同时修复：没有任何健康记录的新 provider 视为健康（之前被当成 cooling，只有
->   全体熔断时才会被选中）。**流式中途 failover / ITPM 预滤仍未实现**（SSE 已写出
->   部分无法撤回）。
+>   已切主路径（`LUME_SELF_ROUTE=on`）。流式请求现在由 C 运行时在**写客户端响应头
+>   之前**逐个尝试全部候选：连接失败或 401/402/403/408/429/5xx 自动换下一个，
+>   每次尝试经 `on_attempt(id, status)` 上报健康状态机。坏 provider 连续失败后熔断，
+>   后续请求直接跳过。同时修复：没有任何健康记录的新 provider 视为健康（之前被当成
+>   cooling，只有全体熔断时才会被选中）。**流式响应已写出首块后的中途断流 /
+>   ITPM 预滤仍未实现**（SSE 已写出部分无法撤回）。
 > - 步骤 3（**部分完成**，提交见下）：核实 Lume **已有** `regex`/`str_match` 内建
 >   （POSIX ERE findall → `[{text,index,groups}]`），无需改 lume-core。
 >   `src/fastpath.lume` 已实现近期 100% 命中的两个热插件（hi/hey/你好 问候、
@@ -293,10 +294,13 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 > 用户决策："先全切，有问题再处理 tsmhub-lume"。回滚：设 `LUME_SELF_ROUTE=off`
 > 并重建容器（秒级，无需重建镜像）。
 
-> **流式 failover 决策（已定，不做）**：报告核实 tsm-hub 自己也不做中途重试
-> （`proxy.go:727` 流式分支硬编码 `retryable=false`），只在写响应头前换候选、中途断流补
-> `[DONE]`+熔断。Lume 当前"流式不切、转发 tsm-hub"语义与之一致，不是缺口。
-> 框架改 `proxy_stream` 支持首帧前 failover 需 180-350 行 C 改动 + 重编译，收益有限。
+> **流式 failover（已实现，2026-12-05）**：C 运行时新增 `proxy_stream.targets`
+> 多候选信封与 `on_attempt` 回调。Lume 在读到上游响应头后、写客户端响应头前判断状态：
+> 连接/读头失败或 401/402/403/408/429/5xx 关闭当前连接并换下一个候选；400/404 等
+> 请求/路由错误直接透传；全部候选失败写 502 JSON，避免客户端收到空 200 流。
+> 与 tsm-hub 语义一致的部分是"写头后不重试"；首帧前的 failover 现在由 Lume 自己做。
+> 验证：mock 主候选 429 → 备候选 200；3 次 429 后主候选熔断，第 4 次不再打主候选；
+> 两候选全 429 → 502 `upstream_exhausted`。
 >
 > **工具执行面迁移（已部署，提交 `b921765`/`019788c`）**：
 > 实抓 `/v1/tools` 37 项，但真正被 agent-httpd router 代理的只有 4 项
@@ -440,6 +444,6 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   回滚镜像保留为 `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
 - **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`；
   x86 仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
-  `scripts/build_lume_base.sh` 从本地二进制构建 `lume-bin:0.15.0-arm64`，
+  `scripts/build_lume_base.sh` 从本地二进制构建 `lume-bin:0.15.3-arm64`，
   不再借用 0.15.1 标签。注意：当前 `vendor/lume/*.tar.gz` 仍是 11-23 的旧包，
   与 `lume.version` 的 0.15.1 pin 不一致，x86 走 `make docker` 前需先刷新 tarball。
