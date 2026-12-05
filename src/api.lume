@@ -135,6 +135,58 @@ func fastpath_reply(ob, fp) {
   return { status: 200, type: "application/json", body: stringify(resp) };
 }
 
+// 非流式上游结果 → OpenAI SSE。agent 的 stream 请求若直接 proxy_stream，
+// 流式没有首帧前 failover：免费 provider 一回 429 就只能让 agent 自己退避重试
+// （40s×3）。带 tools 的请求改走非流式 failover，再把完整回复包成 SSE，
+// 既保住 tool_calls，又能切到健康的候选。文本一次性下发，不再逐 token。
+func sse_from_completion(ob, raw) {
+  let j = try(() => json(raw));
+  if (j.err != null) { return null; }
+  let r = j.ok;
+  let choices = get(r, "choices", []);
+  if (len(choices) == 0) { return null; }
+  let msg = get(choices[0], "message", {});
+  let c = get(msg, "content", null);
+  let content = "";
+  if (c != null) { content = str(c); }
+  let tool_calls = get(msg, "tool_calls", []);
+  let id = str(get(r, "id", "chatcmpl-" + str(now())));
+  let model = str(get(r, "model", str(get(ob, "model", ""))));
+
+  let frames = [];
+  let head = { index: 0, delta: { role: "assistant" }, finish_reason: null };
+  push(frames, { id: id, object: "chat.completion.chunk", model: model, choices: [head] });
+  if (len(content) > 0) {
+    let fr = { index: 0, delta: { content: content }, finish_reason: null };
+    push(frames, { id: id, object: "chat.completion.chunk", model: model, choices: [fr] });
+  }
+  if (len(tool_calls) > 0) {
+    let tcs = [];
+    let i = 0;
+    for (tc in tool_calls) {
+      let fx = get(tc, "function", {});
+      push(tcs, { index: i, id: str(get(tc, "id", "")), type: "function",
+                  function: { name: str(get(fx, "name", "")),
+                              arguments: str(get(fx, "arguments", "")) } });
+      i = i + 1;
+    }
+    let tcd = { index: 0, delta: { tool_calls: tcs }, finish_reason: null };
+    push(frames, { id: id, object: "chat.completion.chunk", model: model, choices: [tcd] });
+  }
+  let fin = "stop";
+  if (len(tool_calls) > 0) { fin = "tool_calls"; }
+  let tail = { index: 0, delta: {}, finish_reason: fin };
+  push(frames, { id: id, object: "chat.completion.chunk", model: model, choices: [tail] });
+  let usage = get(r, "usage", null);
+  if (usage != null) {
+    push(frames, { id: id, object: "chat.completion.chunk", model: model,
+                   choices: [], usage: usage });
+  }
+  let out = "";
+  for (f in frames) { out = out + "data: " + stringify(f) + "\n\n"; }
+  return { status: 200, type: "text/event-stream", body: out + "data: [DONE]\n\n" };
+}
+
 func try_self_route(mode, key_prefix, body, st) {
   if (body == null) { return null; }
   let pj = try(() => json(str(body)));
@@ -162,6 +214,22 @@ func try_self_route(mode, key_prefix, body, st) {
   // 流式：用 proxy_stream 直连选中的 provider（单候选，不做中途 failover——
   // tsm-hub 自身流式也是写头后不重试，语义等价）。观测/计费交给 on_chunk。
   if (bool(get(ob, "stream", false))) {
+    // 带 tools（agent）的请求例外：走非流式 failover 再合成 SSE。
+    // 流式路径没有首帧前 failover，免费 provider 的 429 会直接抛给 agent，
+    // 触发它 40s×3 的退避；工具轮次回复短，牺牲增量换可用性更划算。
+    if (len(get(ob, "tools", [])) > 0) {
+      let rr = router.call_failover_with(cfg, ob, str(get(ob, "model", "")));
+      let code = int(get(rr, "status", 0));
+      if (code >= 200 and code < 300) {
+        let raw = str(get(rr, "body", ""));
+        edge.observe_json(str(get(st, "key_prefix", "")), str(get(ob, "model", "")), raw);
+        billing.observe_chunk(st, raw);
+        put(st, "self_provider", str(get(rr, "provider_id", "")));
+        let sse = sse_from_completion(ob, raw);
+        if (sse != null) { return sse; }
+      }
+      return null;
+    }
     let target = router.pick_with(cfg, str(get(ob, "model", "")));
     if (target == null) { return null; }
     let rq = router.to_request_stream(ob, target);
