@@ -73,10 +73,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.clean
-      args:
-        # lume 二进制来源（只作 COPY 源）。make docker 会按宿主架构导出
-        # lume-bin:0.15.3-{arm64,amd64}；直接 compose build 默认 amd64。
-        LUME_BIN_IMAGE: ${LUME_BIN_IMAGE:-lume-bin:0.15.3-amd64}
+      # 不传 LUME_BIN_IMAGE：Dockerfile.clean 用 TARGETARCH 自动选
+      # lume-bin:0.15.3-{arm64,amd64}，直接 compose build 也不会跨架构。
     image: tsmhub-lume:dev
     container_name: tsmhub-lume
     ports:

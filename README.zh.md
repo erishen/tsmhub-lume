@@ -332,8 +332,9 @@ docker compose up -d   # 环境变量变更，无需重建镜像
 容器里不需要宿主 Node：`Dockerfile` 两段构建，runtime 只有 alpine + lume 二进制
 （uid 10001，非 root），一个进程负责静态文件、SPA 回退和 `/api/*`。
 `make docker` 用 `scripts/build_lume_base.sh` 从仓库自带二进制打一个
-`lume-bin:0.15.3-{arm64,amd64}` 一层镜像作为 COPY 源；不再下载 release tarball，
-也不在运行时按 `TARGETARCH` 覆盖。旧 `Dockerfile` 仍走 `lume.version` + tarball，
+`lume-bin:0.15.3-{arm64,amd64}` 一层镜像作为 COPY 源；`Dockerfile.clean` 默认按
+`TARGETARCH` 选对应标签，直接 `docker build` 也不会跨架构。不再下载 release
+tarball，也不在运行时覆盖二进制。旧 `Dockerfile` 仍走 `lume.version` + tarball，
 但已不在 `make docker` / CI 路径。构建期除 Alpine 包索引外零网络依赖
 （VM 内 apk CDN / GitHub 常被 TLS 重置），本机与 CI 行为一致。
 

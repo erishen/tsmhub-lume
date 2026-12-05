@@ -42,7 +42,6 @@ LUME_BIN_IMAGE ?= lume-bin:0.15.3-amd64
 endif
 DOCKER_PREREQ :=
 DOCKER_LUME_BASE = bash scripts/build_lume_base.sh $(LUME_BIN) $(LUME_BIN_IMAGE)
-export LUME_BIN_IMAGE
 
 .PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test
 
