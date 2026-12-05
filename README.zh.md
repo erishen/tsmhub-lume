@@ -60,7 +60,7 @@ vendor/lume-core/lib/      lume-core 共享模块（入库，带版本戳）
 
 ## 快速开始
 
-前置：tsm-hub 已在本机运行（默认 `127.0.0.1:9070`），Node 18+，Lume 本地 checkout 在
+前置：Go 1.22+（sandbox socket-proxy 单测），Node 18+，Lume 本地 checkout 在
 `work/lume/`（缺失时脚本自动从 GitHub release 拉取）。
 
 ```bash

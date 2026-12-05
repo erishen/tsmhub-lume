@@ -35,6 +35,8 @@
 - `SecurityOpt` 里出现除 `no-new-privileges` 之外的项
 - `Tmpfs` 路径不以 `/tmp` 开头
 - `RestartPolicy` 非 `no`，或 `AutoRemove=false`
+- 资源上限：`Memory` 不在 1–2048 MiB、`NanoCpus` 不在 1m–2 核、`PidsLimit`
+  不在 1–256
 
 create 返回的容器 ID 和 `name` 会登记在代理内存里，之后 `start` / `attach` /
 `wait` / `resize` / `rm` / inspect 只允许碰这些容器；否则拿到 socket 的进程可以

@@ -27,6 +27,11 @@ jobs:
           node-version: 20
           cache: npm
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+
       # vendor/lume/bin/lume + lume-core/lib 由 make vendor 从 release 拉取；
       # 脚本带幂等跳过（stamp 版本匹配即复用），这里缓存避免 CI 反复下载。
       - name: 缓存 lume 二进制 + lume-core
@@ -41,6 +46,9 @@ jobs:
 
       - name: 同步 lume 二进制 + lume-core（release fallback）
         run: make vendor
+
+      - name: sandbox-proxy 单元测试
+        run: make sandbox-proxy-test
 
       - name: 静态门禁（lume --check + tsc + esbuild）
         run: make test

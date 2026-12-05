@@ -9,7 +9,7 @@ func body(hc string) string {
 }
 
 func TestValidateCreate(t *testing.T) {
-	valid := `{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"AutoRemove":true,"Tmpfs":{"/tmp":"rw,size=128m,exec"}}`
+	valid := `{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"AutoRemove":true,"Memory":536870912,"NanoCpus":1000000000,"PidsLimit":100,"Tmpfs":{"/tmp":"rw,size=128m,exec"}}`
 	cases := []struct {
 		name   string
 		body   string
@@ -31,6 +31,10 @@ func TestValidateCreate(t *testing.T) {
 		{"tmpfs-etc", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"Tmpfs":{"/etc":"rw"}}`), "llm-sb-1", imgs(), false},
 		{"volumesfrom", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"VolumesFrom":["other"]}`), "llm-sb-1", imgs(), false},
 		{"host-pid", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"PidMode":"host"}`), "llm-sb-1", imgs(), false},
+		{"no-memory", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"NanoCpus":1000000000,"PidsLimit":100}`), "llm-sb-1", imgs(), false},
+		{"huge-memory", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"Memory":4294967296,"NanoCpus":1000000000,"PidsLimit":100}`), "llm-sb-1", imgs(), false},
+		{"huge-cpu", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"Memory":536870912,"NanoCpus":4000000000,"PidsLimit":100}`), "llm-sb-1", imgs(), false},
+		{"huge-pids", body(`{"ReadonlyRootfs":true,"NetworkMode":"none","SecurityOpt":["no-new-privileges"],"Memory":536870912,"NanoCpus":1000000000,"PidsLimit":1000}`), "llm-sb-1", imgs(), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
