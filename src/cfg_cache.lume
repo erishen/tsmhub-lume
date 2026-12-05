@@ -1,0 +1,49 @@
+// src/cfg_cache.lume — JSON 配置文件的「按内容指纹」只读缓存
+//
+// 为什么需要：config.json 约 105 KB，一次 /v1 POST 会在 key_record 和
+// router.load_cfg 各读一次并 json() 解析。实测单次解析约 0.7 ms（300 次
+// 0.22 s），两条路径合计约 1.5 ms/请求，纯属重复劳动。
+//
+// 为什么安全：Lume 的模块级 map 在 worker 生命周期内持久（每个 worker 一份），
+// 缓存键是文件内容的 sha256 —— 配置一改指纹就变，缓存自动失效，不存在陈旧
+// 配置。多 worker 各自持有一份，互相不共享但都能立即感知磁盘变化。
+//
+// ⚠️ 返回的 map 是**共享引用**（Lume 的 map 赋值不深拷贝，put() 会原地改），
+//    调用方必须只读。需要写回配置的代码走 admin.config_fresh() 重新解析。
+//    sorted_targets 之类需要给 target 打临时标记的逻辑必须先做浅拷贝。
+
+let CACHE = { entries: {} };
+
+// 一次读取同时拿到解析结果和内容指纹（供 config_obj 的 _sig 复用，避免二次 hash）
+export func load_with_sig(path) {
+  let p = str(path);
+  let raw = read_file(p);
+  if (raw == null) { return null; }
+  let text = str(raw);
+  if (len(text) == 0) { return null; }
+  let sig = sha256(text);
+  let entries = get(CACHE, "entries", {});
+  let hit = get(entries, p, null);
+  if (hit != null and str(get(hit, "sig", "")) == sig) {
+    let data = get(hit, "data", null);
+    if (data != null) { return { data: data, sig: sig, cached: true }; }
+  }
+  let j = try(() => json(text));
+  if (j.err != null) { return null; }
+  put(entries, p, { sig: sig, data: j.ok });
+  return { data: j.ok, sig: sig, cached: false };
+}
+
+export func load(path) {
+  let r = load_with_sig(path);
+  if (r == null) { return null; }
+  return get(r, "data", null);
+}
+
+// 只读缓存的浅层副本：顶层 key 复制一份，嵌套结构仍共享引用。
+// 用于 config_obj() 加 _sig 这类「只改顶层」的场景，不污染缓存对象。
+export func shallow_copy(m) {
+  let out = {};
+  for (k in keys(m)) { put(out, k, get(m, k, null)); }
+  return out;
+}
