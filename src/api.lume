@@ -211,12 +211,12 @@ func try_self_route(mode, key_prefix, body, st) {
     return fastpath_reply(ob, fp);
   }
 
-  // 流式：用 proxy_stream 直连选中的 provider（单候选，不做中途 failover——
-  // tsm-hub 自身流式也是写头后不重试，语义等价）。观测/计费交给 on_chunk。
+  // 流式：用 proxy_stream 直连选中的 provider；首帧前由 C 逐候选 failover，
+  // 写头后不重试（与 tsm-hub 语义一致）。观测/计费交给 on_chunk。
   if (bool(get(ob, "stream", false))) {
     // 带 tools（agent）的请求例外：走非流式 failover 再合成 SSE。
-    // 流式路径没有首帧前 failover，免费 provider 的 429 会直接抛给 agent，
-    // 触发它 40s×3 的退避；工具轮次回复短，牺牲增量换可用性更划算。
+    // 工具轮次回复短，走非流式 failover 再合成 SSE 更稳；流式直连会让
+    // 免费 provider 的 429 触发 agent 自己 40s×3 退避。
     if (len(get(ob, "tools", [])) > 0) {
       let rr = router.call_failover_with(cfg, ob, str(get(ob, "model", "")));
       let code = int(get(rr, "status", 0));
@@ -242,7 +242,7 @@ func try_self_route(mode, key_prefix, body, st) {
       targets: targets,
       url: str(get(first, "url", "")), method: "POST",
       headers: get(first, "headers", {}), body: str(get(first, "body", "")),
-      timeout: 300, allow_private: true,
+      timeout: router.stream_timeout_sec(), allow_private: true,
       on_attempt: func(id, status) {
         let code = int(status);
         let pid = str(id);

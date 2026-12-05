@@ -22,6 +22,15 @@ export func is_health_failure(code) {
          c == 429 or c >= 500;
 }
 
+// 流式总预算（秒）。首字节预算在 C 内按候选均分；这里控制整条流的硬上限。
+// 默认 300s 与 tsm-hub 对齐，允许 10..3600 之间调整，避免误配成 0 直接超时。
+export func stream_timeout_sec() {
+  let v = env_num("LUME_STREAM_TIMEOUT", 300);
+  if (v < 10) { v = 10; }
+  if (v > 3600) { v = 3600; }
+  return int(v);
+}
+
 func env_num(name, fallback) {
   let v = env(name);
   if (v == null or str(v) == "") { return fallback; }
