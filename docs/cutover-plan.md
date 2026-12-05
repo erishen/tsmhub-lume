@@ -445,7 +445,16 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   与 CI）：空健康表选路、config 外部改写即时失效、流式/非流式双账本、读端点不写盘
   且不回显 `_sig`/`_effprio`。脚本启动前会清掉 `TSM_ADMIN`/`TSM_CLIENT_KEY`/
   `TSM_LUME_AUTH`/`TSM_HUB_KEY_*` 等真实凭据，避免测试进程继承开发者环境。
-- **部署状态**：已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `b6096d0e3a20`，
+- **首字节预算**：`lang/builtins_http.c` 的 `relay_target` 拆成
+  `head_deadline`/`body_deadline`；`lume_http_relay_multi` 对第 i 个候选取
+  `share = remaining/(ntargets-i)`，夹在 2s..30s，响应头前用 `now+share`，
+  响应头后仍用总 deadline。回归 `scripts/test_stream_head_budget.sh`：
+  6s 总预算下 4s 慢主候选在 3s 让位、备候选 200；4s 慢 body 完整读到
+  `[DONE]` 而非在 3s 截断。已并入 `make test-local`。
+- **部署状态**：2026-12-05 首字节预算版本重建（`tsmhub-lume:dev` =
+  `61cf2cf47c57`），容器 `5f8f39a9a63d` healthy，`make smoke` 全 200。
+  上一版为 `71831eb8c9a0...`（已保留为回滚点）。以下为更早的构建链状态：
+  已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `b6096d0e3a20`，
   容器内 `lume 0.15.3`；arm64 基础镜像由 `scripts/build_lume_base.sh` 从仓库
   自带 `lume-0.15.3-arm64` 构建）。该次重建同时启用了校验响应正文
   `"ok":true` 的 healthcheck。生产流式冒烟 `agnes-2.5-flash` 返回 200 SSE，
