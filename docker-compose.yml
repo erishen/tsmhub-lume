@@ -24,6 +24,15 @@ services:
     image: mcp-sandbox:local
     container_name: mcp-sandbox
     restart: unless-stopped
+    # 服务本身只调 docker CLI，不需要任何 Linux capability，也不写根文件系统；
+    # 收紧后即使进程被拿下，也无法在容器内落地持久化文件。
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
