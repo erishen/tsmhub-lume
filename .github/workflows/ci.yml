@@ -1,7 +1,7 @@
 # tsmhub-lume CI —— 静态门禁 + 自包含冒烟 + docker 镜像构建/启动冒烟
 #
 # 全部自包含，不依赖本地镜像 / 兄弟 checkout / 上游服务：
-#   - lume 二进制与 lume-core 由 make vendor 从 GitHub release 拉（v0.14.2）
+#   - Linux x86 的 lume 用仓库静态 lume-0.15.3-amd64；其余平台由 make vendor 从 release 拉
 #   - 镜像构建所需的 lume tarball 由 make 在宿主侧下载 + SHA256 校验后 COPY 进镜像
 #     （构建期零网络依赖，避免 CI 内 apk CDN / GitHub 被 TLS 重置）
 #   - 冒烟不要求上游 tsm-hub 在线（--no-upstream）
@@ -32,8 +32,8 @@ jobs:
           go-version: "1.22"
           cache: false
 
-      # vendor/lume/bin/lume + lume-core/lib 由 make vendor 从 release 拉取；
-      # 脚本带幂等跳过（stamp 版本匹配即复用），这里缓存避免 CI 反复下载。
+      # Linux x86 由 make vendor 装入仓库自带的 0.15.3，CI 因此能实跑流式
+      # failover 回归；lume-core/lib 仍从 release 拉取，这里缓存避免反复下载。
       - name: 缓存 lume 二进制 + lume-core
         uses: actions/cache@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           # lume.version 也进 key：版本升级后缓存自动失效，不会复用旧二进制/库。
           key: lume-vendor-${{ hashFiles('scripts/vendor_lume.sh', 'lume.version') }}
 
-      - name: 同步 lume 二进制 + lume-core（release fallback）
+      - name: 同步 lume 二进制 + lume-core（Linux x86 用仓库 0.15.3）
         run: make vendor
 
       - name: sandbox-proxy 单元测试

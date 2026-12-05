@@ -19,7 +19,7 @@ for v in $(env | sed -n 's/^\(TSM_HUB_KEY_[A-Za-z0-9_]*\)=.*/\1/p'); do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LUME="$ROOT/vendor/lume/bin/lume"
+LUME="${LUME:-$ROOT/vendor/lume/bin/lume}"
 ENTRY="$ROOT/tsmhub_lume.lume"
 TOKEN="sk-tr-streamfailtest"
 

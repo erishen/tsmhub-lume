@@ -69,14 +69,6 @@ if [ -x "$LOCAL_LUME/bin/lume" ] && [ -d "$LOCAL_CORE/lib" ]; then
     echo "lib_files=$(ls "$CORE_LIB" | wc -l | tr -d ' ')"
   } > "$STAMP"
 else
-  # release 缓存命中：stamp 记录 source=release + 版本一致，且二进制/库都在，则跳过下载。
-  # 本地开发走上面的 local-checkout 分支（stamp 不匹配 source=release），行为不变。
-  if [ -x "$LUME_BIN" ] && [ -f "$CORE_LIB/approval.lume" ] && [ -f "$STAMP" ] \
-     && grep -q "source=release" "$STAMP" && grep -q "bin=${LUME_VERSION}" "$STAMP" \
-     && grep -q "lib_tag=${LUME_CORE_TAG}" "$STAMP"; then
-    echo "▶ vendor 已就绪（release ${LUME_VERSION} 缓存命中，跳过下载）"
-    exit 0
-  fi
   case "$(uname -s)" in
     Darwin) os=darwin ;;
     Linux) os=linux ;;
@@ -87,6 +79,43 @@ else
     x86_64 | amd64) carch=x64 ;;
     *) echo "✗ 不支持的架构：$(uname -m)" >&2; exit 1 ;;
   esac
+
+  # Linux x86：优先用仓库自带的 0.15.3（含流式 failover）。CI 的官方
+  # 0.15.1 不认识 targets/on_attempt，跑回归会静默降级；这里换成同源二进制，
+  # 让 CI 也真正覆盖新语义。静态链接，不依赖 runner 的 musl/glibc 版本。
+  LOCAL_AMD64="$ROOT/lume-0.15.3-amd64"
+  if [ "$os" = "linux" ] && [ "$carch" = "x64" ] && [ -x "$LOCAL_AMD64" ] \
+     && [ "$("$LOCAL_AMD64" --version 2>/dev/null)" = "lume 0.15.3" ]; then
+    install -m 755 "$LOCAL_AMD64" "$LUME_BIN"
+    if [ ! -f "$CORE_LIB/approval.lume" ]; then
+      tmp="$ROOT/.vendor-core.$$"
+      mkdir -p "$tmp"
+      trap 'rm -rf "$tmp"' EXIT
+      echo "▶ 拉 ${LUME_CORE_REPO} ${LUME_CORE_TAG} (${os}-${carch})"
+      curl -fsSL --retry 3 -o "$tmp/core.tar.gz" \
+        "https://github.com/${LUME_CORE_REPO}/releases/download/${LUME_CORE_TAG}/lume-core-${os}-${carch}.tar.gz"
+      tar -xzf "$tmp/core.tar.gz" -C "$tmp"
+      cp "$tmp"/lume-core-*/lib/*.lume "$CORE_LIB/"
+      rm -rf "$tmp"
+    fi
+    {
+      echo "source=repo-amd64"
+      echo "bin=$("$LUME_BIN" --version 2>/dev/null | head -1 || echo unknown)"
+      echo "lib_tag=${LUME_CORE_TAG}(${LUME_CORE_REPO})"
+      echo "lib_files=$(ls "$CORE_LIB" | wc -l | tr -d ' ')"
+    } > "$STAMP"
+    echo "▶ vendor 已就绪：$(tr '\n' ' ' < "$STAMP")"
+    exit 0
+  fi
+
+  # release 缓存命中：stamp 记录 source=release + 版本一致，且二进制/库都在，则跳过下载。
+  # 本地开发走上面的 local-checkout 分支（stamp 不匹配 source=release），行为不变。
+  if [ -x "$LUME_BIN" ] && [ -f "$CORE_LIB/approval.lume" ] && [ -f "$STAMP" ] \
+     && grep -q "source=release" "$STAMP" && grep -q "bin=${LUME_VERSION}" "$STAMP" \
+     && grep -q "lib_tag=${LUME_CORE_TAG}" "$STAMP"; then
+    echo "▶ vendor 已就绪（release ${LUME_VERSION} 缓存命中，跳过下载）"
+    exit 0
+  fi
   tmp="$ROOT/.vendor-dl.$$"
   mkdir -p "$tmp"
   trap 'rm -rf "$tmp"' EXIT
