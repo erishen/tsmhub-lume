@@ -689,7 +689,12 @@ export func del_provider(id) {
     for (t in ts) { if (str(get(t, "provider_id", "")) != str(id)) { push(tout, t); } }
     put(r, "targets", tout);
   }
-  put(c, "routes", rs); save_config(c);
+  // 清掉被删空的 exact 路由；留着 targets: [] 会让该模型永远 "all providers failed"。
+  let kept = [];
+  for (r in rs) {
+    if (len(get(r, "targets", [])) > 0) { push(kept, r); }
+  }
+  put(c, "routes", kept); save_config(c);
   audit_write("delete", "provider", str(id), "");
   return { status: 200, ok: true };
 }

@@ -103,11 +103,9 @@ export function ProvidersPage({ role }: { role: string }) {
             <label>ID<input value={f.id} onChange={set('id')} readOnly={!!editing} placeholder="留空则用名称" /></label>
             <label>Base URL<input value={f.base_url} onChange={set('base_url')} required placeholder="https://api.example.com/v1" /></label>
             <label>API Key<input value={f.api_key} onChange={set('api_key')} placeholder={editing ? '留空则沿用已保存的 key' : 'sk-… 或 env:VAR'} /></label>
-            <label>协议
+            <label>协议（当前仅支持 OpenAI 兼容）
               <select value={f.protocol} onChange={set('protocol')}>
-                {['openai', 'anthropic', 'azure', 'gemini', 'bedrock', 'sagemaker', 'cohere', 'mistral', 'huggingface', 'replicate', 'together', 'fireworks', 'groq'].map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
+                <option value="openai">openai</option>
               </select>
             </label>
             <label>模型（逗号分隔）<input value={f.models} onChange={set('models')} placeholder="smart, cheap" /></label>
