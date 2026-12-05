@@ -187,6 +187,18 @@ func sse_from_completion(ob, raw) {
   return { status: 200, type: "text/event-stream", body: out + "data: [DONE]\n\n" };
 }
 
+// 流式观测/计费统一在这里做。任何一层（SQLite 写、telemetry、审计）失败都
+// 只能丢观测数据，不能回抛给 C 的 on_chunk——否则一个 chunk 回调异常就会
+// 让 relay_body 判定 DSL 出错并中止整条 SSE，客户端只能看到半截流。
+func observe_stream_chunk(st, chunk) {
+  if (!bool(get(st, "first_byte_recorded", false)) and len(str(chunk)) > 0) {
+    put(st, "first_byte_recorded", true);
+    telemetry.record_first_byte(str(get(st, "model", "")), telemetry.now_ms() - int(get(st, "started_ms", 0)));
+  }
+  edge.observe_chunk(st, chunk);
+  billing.observe_chunk(st, chunk);
+}
+
 func try_self_route(mode, key_prefix, body, st) {
   if (body == null) { return null; }
   let pj = try(() => json(str(body)));
@@ -235,6 +247,7 @@ func try_self_route(mode, key_prefix, body, st) {
     let targets = router.stream_candidates_with(cfg, ob, str(get(ob, "model", "")));
     if (len(targets) == 0) { return null; }
     let started = telemetry.now_ms();
+    put(st, "started_ms", started);
     // 同时带一份旧版单 url 字段：CI / x86 仍可能跑官方 0.15.1（不认识 targets），
     // 老 C 会忽略 targets 走首个候选，至少不 500；新 C 优先 targets 做 failover。
     let first = targets[0];
@@ -255,14 +268,9 @@ func try_self_route(mode, key_prefix, body, st) {
         return null;   // 健康上报失败不影响转发
       },
       on_chunk: func(chunk) {
-        // 首字节：第一个非空 chunk 的到达时间，对齐 tsm-hub 的 first-byte 直方图
-        if (!bool(get(st, "first_byte_recorded", false)) and len(str(chunk)) > 0) {
-          put(st, "first_byte_recorded", true);
-          telemetry.record_first_byte(str(get(ob, "model", "")), telemetry.now_ms() - started);
-        }
-        edge.observe_chunk(st, chunk);
-        billing.observe_chunk(st, chunk);
-        return chunk;   // 原样透传
+        // 观测/计费是旁路：失败只能丢这一块的统计，绝不能中止客户端流。
+        let ignored = try(() => observe_stream_chunk(st, chunk));
+        return chunk;
       },
     }};
   }
