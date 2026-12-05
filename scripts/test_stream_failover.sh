@@ -161,6 +161,12 @@ post() { # $1=model -> $CODE, body in $TMPDIR_S/resp
     -d "{\"model\":\"$1\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"写一段两百字的自我介绍\"}]}" \
     "$BASE/v1/chat/completions" || echo 000
 }
+post_plain() { # $1=model（非流式，走 call_failover_with）-> $CODE
+  curl -s --noproxy '*' -o "$TMPDIR_S/resp" -w '%{http_code}' --max-time 20 \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" \
+    "$BASE/v1/chat/completions" || echo 000
+}
 count() { [ -f "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
 
 fail=0
@@ -209,6 +215,24 @@ grep -q 'mock upstream 404' "$TMPDIR_S/resp" || die "404 body not passed through
 [ "$(count "$TMPDIR_S/badreq.log")" = "1" ] || die "badreq_hits expected 1"
 [ "$(count "$TMPDIR_S/nofound.log")" = "1" ] || die "nofound_hits expected 1"
 
+# 5b) 非流式 400/404 只换候选，不把 provider 记失败/熔断。
+CODE="$(post_plain stream-badreq)"
+[ "$CODE" = "200" ] || die "non-stream 400 failover expected 200, got $CODE"
+CODE="$(post_plain stream-nofound)"
+[ "$CODE" = "200" ] || die "non-stream 404 failover expected 200, got $CODE"
+python3 - "$TMPDIR_S/edge.db" <<'PY' || die "400/404 polluted lume_health"
+import sqlite3, sys
+try:
+    db = sqlite3.connect(sys.argv[1])
+    rows = db.execute("select provider_id, errors from lume_health "
+                      "where provider_id in ('badreq','nofound')").fetchall()
+except Exception:
+    rows = []
+if rows:
+    print("health rows for client errors: %s" % rows, file=sys.stderr)
+    sys.exit(1)
+PY
+
 # 6) 连接失败（端口无人监听）也切备候选。
 GOOD_BEFORE="$(count "$GOOD_LOG")"
 CODE="$(post stream-down)"
@@ -220,5 +244,5 @@ CODE="$(post stream-downall)"
 [ "$CODE" = "502" ] || die "all-connect-fail expected 502, got $CODE"
 grep -q 'upstream_exhausted' "$TMPDIR_S/resp" || die "all-connect-fail missing upstream_exhausted"
 
-if [ "$fail" = "0" ]; then echo "OK: stream failover (429/401/connect -> 200, 400/404 passthrough, circuit break, all-fail 502)"; fi
+if [ "$fail" = "0" ]; then echo "OK: stream failover (429/401/connect -> 200, 400/404 passthrough, non-stream 400/404 no health trip, circuit break, all-fail 502)"; fi
 exit "$fail"
