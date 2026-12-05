@@ -428,7 +428,14 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 - **观测/计费**：流式块不再逐块尝试解析半截 SSE（按 `usage`/`[DONE]` 标记门控），
   尾部窗口 64 KB → 16 KB；非流式整块 JSON 先直接解析，避免大响应被窗口截断后丢账。
 - **回归**：新增 `scripts/test_hotpath.sh`（`make test-hotpath`，已并入 `make test-local`
-  与 CI）：空健康表选路、config 外部改写即时失效、流式/非流式双账本、`_effprio`
-  不落盘。
-- ⚠️ 现网容器仍运行 11-30 构建的镜像（lume 0.15.0），上述改动需重建
-  （`make docker` 或 `Dockerfile.cutover` 流程）后才在生产生效。
+  与 CI）：空健康表选路、config 外部改写即时失效、流式/非流式双账本、读端点不写盘
+  且不回显 `_sig`/`_effprio`。脚本启动前会清掉 `TSM_ADMIN`/`TSM_CLIENT_KEY`/
+  `TSM_LUME_AUTH`/`TSM_HUB_KEY_*` 等真实凭据，避免测试进程继承开发者环境。
+- **部署状态**：已于 2026-12-05 重建生效（`tsmhub-lume:dev` = `4dd9452bbc19`，
+  容器内 `lume 0.15.0`；arm64 仍由 `Dockerfile.clean` 覆盖为仓库自带二进制）。
+  回滚镜像保留为 `tsmhub-lume:pre-hotpath`（`e3404dc76d3e`）。
+- **构建来源**：`Dockerfile.clean` 的 lume 基础镜像改为 `ARG LUME_BIN_IMAGE`；
+  x86 仍从 release tarball 构建 `lume-bin:0.15.1`，arm64 用
+  `scripts/build_lume_base.sh` 从本地二进制构建 `lume-bin:0.15.0-arm64`，
+  不再借用 0.15.1 标签。注意：当前 `vendor/lume/*.tar.gz` 仍是 11-23 的旧包，
+  与 `lume.version` 的 0.15.1 pin 不一致，x86 走 `make docker` 前需先刷新 tarball。
