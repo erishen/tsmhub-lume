@@ -44,7 +44,11 @@
 >   failureTTL 惰性衰减、半开 priority 罚分、全熔断时挑一个探测；`router.call_failover`
 >   非流式逐候选切换 + 健康上报。验证：3 次失败后主路从 siliconflow 切 modelscope，
 >   成功后回切；mock 首候选失败 → `attempts=2, failover=true`；影子端到端记录正常。
->   **未切主路径**；流式 failover / ITPM 预滤仍未实现（SSE 已写出部分无法撤回）。
+>   已切主路径（`LUME_SELF_ROUTE=on`）。流式请求的首个非空块也会分类 429/402/401/5xx
+>   并上报健康状态机，坏 provider 连续失败后会被熔断，后续请求自动切到健康候选。
+>   同时修复：没有任何健康记录的新 provider 视为健康（之前被当成 cooling，只有
+>   全体熔断时才会被选中）。**流式中途 failover / ITPM 预滤仍未实现**（SSE 已写出
+>   部分无法撤回）。
 > - 步骤 3（**部分完成**，提交见下）：核实 Lume **已有** `regex`/`str_match` 内建
 >   （POSIX ERE findall → `[{text,index,groups}]`），无需改 lume-core。
 >   `src/fastpath.lume` 已实现近期 100% 命中的两个热插件（hi/hey/你好 问候、
