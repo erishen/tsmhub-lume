@@ -16,9 +16,30 @@ include:
   - docker-compose.services.yml
 
 services:
-  # 沙箱 execute_code 执行面：唯一持有 docker.sock 的容器（等同宿主 root）。
-  # 不发布宿主端口，只在 tsm-hub_default 网络内可达；tsmhub-lume 不挂 socket。
-  # 未启用时可注释本服务并清空 SANDBOX_MCP_URL，回落 tsm-hub 代理（灰度/回滚）。
+  # 沙箱 execute_code 执行面：mcp-sandbox 不再直接持有 docker.sock，改走这个
+  # 只放行必要 API 的代理。代理会解析 create 请求体，拒绝 Binds/Mounts、
+  # Privileged、Devices、CapAdd、host 命名空间和非 none 网络，并要求镜像与
+  # 容器名在白名单内；即使 mcp-sandbox 被拿下也拿不到宿主 root。
+  # 不发布宿主端口，只在 tsm-hub_default 网络内可达；未启用时清空
+  # SANDBOX_MCP_URL，回落 tsm-hub 代理（灰度/回滚）。
+  sandbox-proxy:
+    build: ./deploy/socket-proxy
+    image: sandbox-proxy:local
+    container_name: sandbox-proxy
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      # 与 mcp-sandbox 的 languages[].image 保持一致；新增语言时两处同改。
+      ALLOWED_IMAGES: "python:3.11-slim,node:20-slim,alpine:3.19,eclipse-temurin:17-jdk,golang:1.22-alpine,rust:1.75-alpine,sandbox-gcc:alpine"
+    networks:
+      - tsm-hub_default
+
   mcp-sandbox:
     build: ./deploy/mcp-sandbox
     image: mcp-sandbox:local
@@ -33,9 +54,9 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     environment:
+      # 通过 sandbox-proxy 访问 Docker；不再直接挂宿主 socket。
+      DOCKER_HOST: "tcp://sandbox-proxy:2375"
       SANDBOX_ADDR: ":8000"
       # 宿主 Docker 冷启动慢时（本机 OrbStack 约 50s/次），30s 会先超时；
       # 请求仍可显式传更小的 timeout，执行容器的内存/CPU/PID 限制不变。

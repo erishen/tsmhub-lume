@@ -56,7 +56,7 @@ $(LUME_LINUX_TGZ):
 	@echo "$(LUME_SHA256)  $@" | \
 	  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c -; else shasum -a 256 -c -; fi
 
-.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down
+.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox
 
 vendor:
 	@bash scripts/vendor_lume.sh
@@ -91,6 +91,16 @@ test: check typecheck ui test-fe
 # 自带 mock 上游与临时实例，测完自动清理。
 test-hotpath:
 	@bash scripts/test_hotpath.sh
+
+# sandbox-proxy 的 linux 二进制必须在 docker build 前生成；build.sh 会按本机
+# GOARCH 交叉编译（arm64 Mac / x86 CI 都适用）。
+sandbox-proxy:
+	@bash deploy/socket-proxy/build.sh
+	@docker build -t sandbox-proxy:local deploy/socket-proxy
+
+sandbox: sandbox-proxy
+	@docker compose up -d --force-recreate mcp-sandbox
+	@echo "▶ sandbox 已改走 sandbox-proxy（不再直接挂 docker.sock）"
 
 # 静态门禁 + 自包含运行时冒烟 + /v1 热路径回归（不要求上游在线）。
 test-local: test
