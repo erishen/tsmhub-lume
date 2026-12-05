@@ -22,11 +22,11 @@ fail=0
 
 check() {
   local path="$1" expect="${2:-200}" code
-  code="$(curl -s --noproxy '*' -o "$TMP" -w '%{http_code}' --max-time 8 "$BASE$path" || echo 000)"
+  code="$(curl -s --noproxy '*' -o "$TMP" -w '%{http_code}' --max-time 8 "$BASE$path")" || code=000
   if [ "$code" = "$expect" ]; then
     echo "✓ GET $path → $code"
   else
-    echo "✗ GET $path → $code（期望 $expect）" >&2
+    echo "✗ GET $path → ${code}（期望 ${expect}）" >&2
     head -c 400 "$TMP" >&2 || true
     echo >&2
     fail=1

@@ -19,6 +19,9 @@
 SHELL := /bin/bash
 LUME     ?= vendor/lume/bin/lume
 PORT     ?= 8097
+# make smoke / test-large-body 默认打 Docker 发布端口；本地 dev 用
+# `make smoke SMOKE_BASE=http://127.0.0.1:8097` 覆盖。
+SMOKE_BASE ?= http://127.0.0.1:19070
 TSM_BASE ?= http://127.0.0.1:9070
 
 # lume 版本/SHA 的唯一数据源（lume.version），供 Makefile / shell / CI / Dockerfile 共用。
@@ -132,7 +135,7 @@ stop:
 	if [ -n "$$pids" ]; then kill $$pids && echo "已停 $(PORT)"; else echo "$(PORT) 无监听进程"; fi
 
 smoke:
-	@bash scripts/smoke.sh http://127.0.0.1:$(PORT)
+	@bash scripts/smoke.sh $(SMOKE_BASE)
 
 # 运行时回归：>64 KiB 请求体（agent-httpd spool 路径）必须能正常路由。
 test-large-body:
