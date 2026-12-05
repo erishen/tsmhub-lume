@@ -36,9 +36,9 @@ LUME_LINUX_TGZ := vendor/lume/lume-linux-x64-static.tar.gz
 # 编译的 0.15.0 打一个诚实的基础镜像（运行时由 Dockerfile.clean 覆盖）。
 ARCH := $(shell uname -m)
 ifeq ($(ARCH),arm64)
-LUME_BIN_IMAGE ?= lume-bin:0.15.0-arm64
+LUME_BIN_IMAGE ?= lume-bin:0.15.3-arm64
 DOCKER_PREREQ :=
-DOCKER_LUME_BASE = bash scripts/build_lume_base.sh lume-0.15.0-arm64 $(LUME_BIN_IMAGE)
+DOCKER_LUME_BASE = bash scripts/build_lume_base.sh lume-0.15.3-arm64 $(LUME_BIN_IMAGE)
 else
 LUME_BIN_IMAGE ?= lume-bin:0.15.1
 DOCKER_PREREQ := $(LUME_LINUX_TGZ)

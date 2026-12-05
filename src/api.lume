@@ -187,30 +187,6 @@ func sse_from_completion(ob, raw) {
   return { status: 200, type: "text/event-stream", body: out + "data: [DONE]\n\n" };
 }
 
-// 流式首块里的上游错误（通常是 429/402 JSON）不会走 call_failover 的健康上报，
-// 导致坏 provider 被反复选中。这里只对首块做保守分类：400/404 属于请求或路由
-// 问题，不归咎 provider，返回 -1 让调用方跳过；识别到限流/额度/鉴权/5xx 才返回
-// 对应状态码，供健康状态机熔断。
-func stream_error_status(chunk) {
-  let s = str(chunk);
-  let low = lower(s);
-  if (len(s) == 0 or contains(low, "data:")) { return 0; }
-  if (!contains(low, "error") and !contains(low, "rate limit") and !contains(low, "quota")) { return 0; }
-  let code = 0;
-  let m = regex("\"code\"[ ]*:[ ]*\"?([0-9][0-9][0-9])", low);
-  if (len(m) == 0) { m = regex("\"status\"[ ]*:[ ]*\"?([0-9][0-9][0-9])", low); }
-  if (len(m) > 0) { code = int(get(get(m[0], "groups", []), 0, 0)); }
-  if (code == 0) {
-    if (contains(low, "rate limit") or contains(low, "too many requests") or contains(low, "限流") or contains(low, "频率")) { code = 429; }
-    else if (contains(low, "quota") or contains(low, "额度") or contains(low, "insufficient")) { code = 402; }
-    else if (contains(low, "overloaded") or contains(low, "unavailable")) { code = 503; }
-    else if (contains(low, "unauthorized") or contains(low, "invalid api key")) { code = 401; }
-  }
-  if (code == 400 or code == 404) { return -1; }
-  if (code >= 500 or code == 401 or code == 402 or code == 403 or code == 429) { return code; }
-  return -1;
-}
-
 func try_self_route(mode, key_prefix, body, st) {
   if (body == null) { return null; }
   let pj = try(() => json(str(body)));
@@ -254,27 +230,31 @@ func try_self_route(mode, key_prefix, body, st) {
       }
       return null;
     }
-    let target = router.pick_with(cfg, str(get(ob, "model", "")));
-    if (target == null) { return null; }
-    let pid = str(get(target, "provider_id", ""));
-    let rq = router.to_request_stream(ob, target);
+    // 所有候选一次交给 C：它在写客户端响应头之前逐个连接，遇到连接失败或
+    // 401/402/403/408/429/5xx 就换下一个，不会把上游错误当成正常流发给客户端。
+    let targets = router.stream_candidates_with(cfg, ob, str(get(ob, "model", "")));
+    if (len(targets) == 0) { return null; }
     let started = telemetry.now_ms();
     return { proxy_stream: {
-      url: str(get(rq, "url", "")), method: "POST",
-      headers: get(rq, "headers", {}), body: str(get(rq, "body", "")),
+      targets: targets,
       timeout: 300, allow_private: true,
+      on_attempt: func(id, status) {
+        let code = int(status);
+        let pid = str(id);
+        if (code >= 200 and code < 300) {
+          hmod.report_success(pid, telemetry.now_ms() - started);
+        } else if (code == 0 or code == 401 or code == 402 or code == 403 or
+                   code == 408 or code == 429 or code >= 500) {
+          hmod.report_failure(pid);
+          telemetry.record_error_class(pid, code);
+        }
+        return null;   // 健康上报失败不影响转发
+      },
       on_chunk: func(chunk) {
         // 首字节：第一个非空 chunk 的到达时间，对齐 tsm-hub 的 first-byte 直方图
         if (!bool(get(st, "first_byte_recorded", false)) and len(str(chunk)) > 0) {
           put(st, "first_byte_recorded", true);
           telemetry.record_first_byte(str(get(ob, "model", "")), telemetry.now_ms() - started);
-          let err = stream_error_status(chunk);
-          if (err > 0) {
-            hmod.report_failure(pid);
-            telemetry.record_error_class(pid, err);
-          } else if (err == 0) {
-            hmod.report_success(pid, telemetry.now_ms() - started);
-          }
         }
         edge.observe_chunk(st, chunk);
         billing.observe_chunk(st, chunk);
