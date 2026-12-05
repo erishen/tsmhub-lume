@@ -12,6 +12,8 @@
 // 内置未命中才查数据规则；数据规则未命中返回 null（回落 provider）。
 // 算术/统计/单位/日期/进制/字数仍内置未覆盖（见 docs/cutover-plan.md）。
 
+import "cfg_cache.lume" as cfg_cache;
+
 func last_user_text(ob) {
   let msgs = get(ob, "messages", []);
   let n = len(msgs);
@@ -122,11 +124,11 @@ func match_rule(rule, text, low) {
 }
 
 func data_rules_reply(ob, text, low) {
-  let raw = read_file(rules_path());
-  if (raw == null or len(str(raw)) == 0) { return null; }
-  let j = try(() => json(str(raw)));
-  if (j.err != null) { return null; }
-  let rules = get(j.ok, "rules", []);
+  // 热路径：每个未命中内置规则的 /v1 请求都会走到这里。规则文件虽小，
+  // 但「读盘 + json 解析」每请求一次是纯浪费；按内容指纹缓存，规则一改即失效。
+  let rules_doc = cfg_cache.load(rules_path());
+  if (rules_doc == null) { return null; }
+  let rules = get(rules_doc, "rules", []);
   for (r in rules) {
     let ans = match_rule(r, text, low);
     if (ans != null) {

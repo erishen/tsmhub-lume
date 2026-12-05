@@ -8,8 +8,13 @@
 import "router.lume" as router;
 import "routes_data.lume" as data;
 import "tools_local.lume" as tools_local;
+import "cfg_cache.lume" as cfg_cache;
 
+// 数据目录：容器内默认 /app/tsmhub-data，可用 TSM_HUB_DATA 覆盖
+// （本地调试 / 冒烟测试指向临时目录，不再依赖容器里的绝对路径）。
 let AD = "/app/tsmhub-data";
+let AD_ENV = env("TSM_HUB_DATA");
+if (AD_ENV != null and str(AD_ENV) != "") { AD = str(AD_ENV); }
 
 func local_on(name) {
   let v = env("LUME_ADMIN_LOCAL");
@@ -28,17 +33,26 @@ func admin_json(path) {
   return j.ok;
 }
 
-// 配置中的 providers/routes/keys/settings（原始 JSON 文本，保留精度）
-
+// 配置中的 providers/routes/keys/settings（**只读**，按文件内容指纹缓存）。
+// 返回顶层浅拷贝并带 _sig，嵌套结构仍共享缓存引用；调用方不得 put() 修改。
+// 需要改配置的写路径请用 config_fresh()。
 export func config_obj() {
-  let raw = read_file(AD + "/config.json");
-  let j = null;
-  if (raw != null and len(str(raw)) > 0) {
-    let pj = try(() => json(str(raw)));
-    if (pj.err == null) { j = pj.ok; }
-  }
-  if (j == null) { return {}; }
+  let r = cfg_cache.load_with_sig(AD + "/config.json");
+  if (r == null) { return {}; }
+  let c = cfg_cache.shallow_copy(get(r, "data", {}));
   // 乐观并发标记：save_config 写入前校验，防止 workers=2 下后写覆盖先写
+  put(c, "_sig", str(get(r, "sig", "")));
+  return c;
+}
+
+// 写路径专用：重新读取并解析磁盘上的最新配置（可安全原地修改），
+// 同时带上当前内容指纹供 save_config 的乐观锁校验。
+export func config_fresh() {
+  let raw = read_file(AD + "/config.json");
+  if (raw == null or len(str(raw)) == 0) { return {}; }
+  let pj = try(() => json(str(raw)));
+  if (pj.err != null) { return {}; }
+  let j = pj.ok;
   put(j, "_sig", sha256(str(raw)));
   return j;
 }
@@ -442,7 +456,7 @@ func audit_write(action, object, object_id, detail) {
 export func set_route(body) {
   let j = try(() => json(str(body)));
   if (j.err != null) { return { status: 400, error: "invalid json" }; }
-  let c = config_obj();
+  let c = config_fresh();
   let rs = get(c, "routes", []);
   let model = str(get(j.ok, "model", ""));
   let found = false;
@@ -464,7 +478,7 @@ export func set_route(body) {
 
 // DELETE /api/routes/:model
 export func del_route(model) {
-  let c = config_obj();
+  let c = config_fresh();
   let rs = get(c, "routes", []);
   let out = [];
   for (r in rs) { if (str(get(r, "model", "")) != str(model)) { push(out, r); } }
@@ -478,7 +492,7 @@ export func del_route(model) {
 export func create_key(body) {
   let j = try(() => json(str(body)));
   if (j.err != null) { return { status: 400, error: "invalid json" }; }
-  let c = config_obj();
+  let c = config_fresh();
   let ks = get(c, "keys", []);
   // 熵来自内核 CSPRNG（/proc/sys/kernel/random/uuid），不可预测。
   // 读不到就 fail-closed，绝不退回时间戳+计数器那类可推导种子。
@@ -508,7 +522,7 @@ export func create_key(body) {
 
 // POST /api/keys/:id/toggle
 export func toggle_key(id) {
-  let c = config_obj();
+  let c = config_fresh();
   let ks = get(c, "keys", []);
   for (k in ks) {
     if (str(get(k, "id", "")) == str(id)) { put(k, "enabled", !bool(get(k, "enabled", false))); break; }
@@ -520,7 +534,7 @@ export func toggle_key(id) {
 
 // DELETE /api/keys/:id
 export func del_key(id) {
-  let c = config_obj();
+  let c = config_fresh();
   let ks = get(c, "keys", []); let out = [];
   for (k in ks) { if (str(get(k, "id", "")) != str(id)) { push(out, k); } }
   put(c, "keys", out); save_config(c);
@@ -532,7 +546,7 @@ export func del_key(id) {
 export func patch_settings(body) {
   let j = try(() => json(str(body)));
   if (j.err != null) { return { status: 400, error: "invalid json" }; }
-  let c = config_obj(); let s = get(c, "settings", {});
+  let c = config_fresh(); let s = get(c, "settings", {});
   for (k in keys(j.ok)) {
     if (k == "admin_token" or k == "lume_internal_secret") { continue; } // 敏感字段不通过管理面改
     put(s, k, get(j.ok, k, null));
@@ -546,7 +560,7 @@ export func patch_settings(body) {
 export func set_provider(body) {
   let j = try(() => json(str(body)));
   if (j.err != null) { return { status: 400, error: "invalid json" }; }
-  let c = config_obj(); let ps = get(c, "providers", []);
+  let c = config_fresh(); let ps = get(c, "providers", []);
   let id = str(get(j.ok, "id", "")); if (len(id) == 0) { id = str(get(j.ok, "name", "")); }
   let found = false;
   for (i in range(len(ps))) {
@@ -563,7 +577,7 @@ export func set_provider(body) {
 
 // DELETE /api/providers/:id —— 同时清理 routes[].targets
 export func del_provider(id) {
-  let c = config_obj();
+  let c = config_fresh();
   let ps = get(c, "providers", []); let pout = [];
   for (p in ps) { if (str(get(p, "id", "")) != str(id)) { push(pout, p); } }
   put(c, "providers", pout);
@@ -589,7 +603,7 @@ export func clear_memory() {
 export func patch_key(id, body) {
   let j = try(() => json(str(body)));
   if (j.err != null) { return { status: 400, error: "invalid json" }; }
-  let c = config_obj(); let ks = get(c, "keys", []);
+  let c = config_fresh(); let ks = get(c, "keys", []);
   for (k in ks) {
     if (str(get(k, "id", "")) == str(id)) {
       for (f in keys(j.ok)) {

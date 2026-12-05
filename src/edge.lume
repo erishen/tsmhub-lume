@@ -71,13 +71,15 @@ func extract_usage(acc) {
 // usage 一般在末尾帧，尾部窗口足够解析。
 func append_capped(old, chunk) {
   let s = str(old) + str(chunk);
-  if (len(s) > 65536) { s = substr(s, len(s) - 65536, 65536); }
+  // usage 帧在尾部且很小，16 KB 窗口足够；缩小窗口可减少流式期间的字符串复制。
+  if (len(s) > 16384) { s = substr(s, len(s) - 16384, 16384); }
   return s;
 }
 
 export func observe_chunk(st, chunk) {
-  put(st, "buf", append_capped(get(st, "buf", ""), chunk));
+  // [DONE] 之后不再累积：观测状态已定，继续拼 buffer 只是白复制。
   if (bool(get(st, "done", false))) { return chunk; }
+  put(st, "buf", append_capped(get(st, "buf", ""), chunk));
   if (contains(str(chunk), "[DONE]")) {
     put(st, "done", true);
     let u = extract_usage(str(get(st, "buf", "")));

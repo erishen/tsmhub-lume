@@ -415,3 +415,20 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
 3. **工作区挂载**：新增 `MCP_FS_ROOT`（默认等于 `WORKSPACE`），mcp-fs 的根目录
    可独立收窄；当前仍指向整个工作区，因为 agent 的读写工具依赖该范围，
    收窄会改变功能，需按实际任务目录再定。
+
+## 热路径优化与回归（2026-12-05）
+
+- **配置缓存**（`src/cfg_cache.lume`）：`config.json` 约 105 KB，原 `/v1` 每请求在
+  `key_record` 与 `router.load_cfg` 各解析一次（实测 0.8 ms/次）。改为按内容 sha256
+  指纹缓存，命中后只剩一次读盘 + 哈希（0.2 ms/次），配置改动仍在下一请求生效。
+  写路径切到 `admin.config_fresh()` 重新解析，避免把缓存对象原地改写。
+- **选路 bug**：`sort_by_effprio` 初值也是 999999，而「全熔断挑一个探测」把候选
+  标记为 999999，严格小于比较永远选不出人 —— 空健康表（全新部署/重启后）下
+  所有请求直接 502。初值改为 1000000，回归测试覆盖空表首请求。
+- **观测/计费**：流式块不再逐块尝试解析半截 SSE（按 `usage`/`[DONE]` 标记门控），
+  尾部窗口 64 KB → 16 KB；非流式整块 JSON 先直接解析，避免大响应被窗口截断后丢账。
+- **回归**：新增 `scripts/test_hotpath.sh`（`make test-hotpath`，已并入 `make test-local`
+  与 CI）：空健康表选路、config 外部改写即时失效、流式/非流式双账本、`_effprio`
+  不落盘。
+- ⚠️ 现网容器仍运行 11-30 构建的镜像（lume 0.15.0），上述改动需重建
+  （`make docker` 或 `Dockerfile.cutover` 流程）后才在生产生效。
