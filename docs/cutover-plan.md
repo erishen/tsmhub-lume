@@ -457,11 +457,11 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   `[DONE]` 而非在 3s 截断。已并入 `make test-local`。
 - **响应头后中途断流**：`relay_body` 区分上游失败与客户端断开；上游在
   `Content-Length` 未读满、chunked 短块、读超时/错误时，若响应是 SSE，会补
-  一条 `data: {"error":{"type":"upstream_stream_error",...}}` 再关闭，避免客户端
-  只看到半截回答。已写出的内容不能回滚，因此**不重放请求**；非 SSE 响应仍
+  一条 `data: {"error":{"type":"upstream_stream_error",...}}` 再关闭，并补记一次
+  provider 失败，避免客户端只看到半截回答。已写出的内容不能回滚，因此**不重放请求**；非 SSE 响应仍
   只能直接断开。回归加入 `scripts/test_stream_head_budget.sh` 的 `/mid` 用例。
 - **部署状态**：2026-12-06 中途断流错误帧版本重建
-  （`tsmhub-lume:dev` = `2fb3bc04a951`），容器 `94d13e84c2f4` healthy，
+  （`tsmhub-lume:dev` = `2eb714dfcf24`），容器 `474c334ceb5f` healthy，
   `make smoke` 全 200。上一版 `ad7e95b7b7b6` / `177a194a3580` 保留为回滚点。
 - **部署状态（上一版）**：2026-12-05 首字节预算 + `LUME_STREAM_TIMEOUT` 版本重建
   （`tsmhub-lume:dev` = `ad7e95b7b7b6`），容器 `177a194a3580` healthy，
