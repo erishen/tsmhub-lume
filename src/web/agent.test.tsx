@@ -5,7 +5,7 @@ import React from 'react'
 import { jsonResponse, installFetch } from './test-utils'
 import { AgentPage } from './app'
 import {
-  parseAgentSse, newSessionId, agentChat, loadSessionId, saveSessionId, SESSION_KEY,
+  parseAgentSse, newSessionId, agentChat, cancelAgentStream, loadSessionId, saveSessionId, SESSION_KEY,
   listHistories, loadHistory, saveHistory, deleteHistory, HISTORY_KEY,
 } from './agent'
 
@@ -69,6 +69,18 @@ describe('agentChat 超时保护', () => {
 })
 
 describe('agentChat 断线重连', () => {
+  it('cancelAgentStream 把显式停止发到网关，且只带 streamId/cancel', async () => {
+    const calls: Array<[string, any]> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      calls.push([String(url), JSON.parse(init.body)])
+      return { ok: true, status: 200 }
+    }))
+    Object.defineProperty(navigator, 'sendBeacon', { value: undefined, configurable: true })
+    cancelAgentStream('rt-stop')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(calls).toEqual([['/react/api/chat', { streamId: 'rt-stop', cancel: true }]])
+  })
+
   afterEach(() => vi.unstubAllGlobals())
 
   it('reader 网络错误后带 streamId/after 重连，只补缺失事件', async () => {
