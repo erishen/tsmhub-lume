@@ -68,6 +68,66 @@ describe('agentChat 超时保护', () => {
   })
 })
 
+describe('agentChat 断线重连', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reader 网络错误后带 streamId/after 重连，只补缺失事件', async () => {
+    let calls = 0
+    const bodies: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: any) => {
+      bodies.push(JSON.parse(init.body))
+      calls++
+      if (calls === 1) {
+        let n = 0
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            getReader: () => ({
+              read: async () => {
+                if (n++ === 0) {
+                  return {
+                    done: false,
+                    value: new TextEncoder().encode(
+                      'id: 0\ndata: {"t":"meta","d":"rt-test"}\n\nid: 1\ndata: {"t":"delta","d":"a"}\n\n',
+                    ),
+                  }
+                }
+                throw new TypeError('network error')
+              },
+              cancel: vi.fn(),
+            }),
+          },
+        }
+      }
+      let n = 0
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (n++ > 0) return { done: true, value: undefined }
+              return {
+                done: false,
+                value: new TextEncoder().encode(
+                  'id: 2\ndata: {"t":"delta","d":"b"}\n\nid: 3\ndata: {"t":"done"}\n\n',
+                ),
+              }
+            },
+            cancel: vi.fn(),
+          }),
+        },
+      }
+    }))
+    const events: any[] = []
+    await agentChat('q', 'sess-x', undefined, (e) => events.push(e))
+    expect(events.filter((e) => e.t === 'delta').map((e) => e.d)).toEqual(['a', 'b'])
+    expect(bodies[0].streamId).toBeUndefined()
+    expect(bodies[1]).toMatchObject({ streamId: 'rt-test', after: 1 })
+  })
+})
+
 describe('parseAgentSse', () => {
   it('解析 delta/note/done 信封，忽略注释心跳与非 data 行', () => {
     const r = parseAgentSse(
@@ -91,6 +151,17 @@ describe('parseAgentSse', () => {
   it('未知事件类型与缺失 d 字段被丢弃，\\r\\n 兼容', () => {
     const r = parseAgentSse('data: {"t":"weird"}\r\n\r\ndata: {"t":"delta"}\r\n\r\ndata: {"t":"error","d":"boom"}\r\n\r\n')
     expect(r.events).toEqual([{ t: 'error', d: 'boom' }])
+  })
+
+  it('解析 id 与 meta：重连可拿到流 id，事件保留序号', () => {
+    const r = parseAgentSse(
+      'id: 0\ndata: {"t":"meta","d":"rt-abc"}\n\nid: 1\ndata: {"t":"delta","d":"hi"}\n\nid: 2\ndata: {"t":"done"}\n\n',
+    )
+    expect(r.events).toEqual([
+      { t: 'meta', d: 'rt-abc', id: 0 },
+      { t: 'delta', d: 'hi', id: 1 },
+      { t: 'done', id: 2 },
+    ])
   })
 
   it('newSessionId 生成 sess- 前缀且只含服务端允许的字符', () => {

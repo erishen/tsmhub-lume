@@ -460,7 +460,20 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   一条 `data: {"error":{"type":"upstream_stream_error",...}}` 再关闭，并补记一次
   provider 失败，避免客户端只看到半截回答。已写出的内容不能回滚，因此**不重放请求**；非 SSE 响应仍
   只能直接断开。回归加入 `scripts/test_stream_head_budget.sh` 的 `/mid` 用例。
-- **部署状态**：2026-12-06 中途断流错误帧版本重建
+- **客户端断线续传**：`agent-httpd` 聊天输出层新增事件日志。初次请求由服务端生成
+  128-bit `streamId`，以 `meta` 事件下发；每个 SSE 事件带 `id: N`，并先追加到
+  `/tmp/lume-chat-<streamId>.sse`（0600、`O_EXCL|O_NOFOLLOW`、TTL 1h）再写客户端。
+  客户端断线后带 `streamId` + `after` 重连，服务端只回放 `id > after` 的事件并
+  继续 tail 到 `done`，不会重新请求模型。上游模型断流仍写入明确 `error` 帧，
+  重连只回放错误，不会无损续写。前端 `agent.ts` 自动重连 5 次（300ms 指数退避），
+  整体仍受 180s 上限约束；`done` 后客户端主动 cancel 连接。
+- **部署状态（2026-12-06 续传版）**：`tsmhub-lume:dev` = `844da5a25326`，
+  容器 `bb216a9c9f8d` healthy，`make smoke` 全 200；arm64 二进制
+  `lume-0.15.3-arm64` hash `191cbc32eee987e1f185ccd91785ddf2061b92cb0dc8e1df98c30d58a7bd646a`，
+  amd64 hash `dbb9b8c20e9d1e937b68669978b947be89f2d24281229ec5a64fdaf9dd4efc69`。
+  上一版 `b238f81531b7` / `16b44d16811c`、`2eb714dfcf24` / `474c334ceb5f`
+  保留为回滚点。
+- **部署状态（上一版，中途断流错误帧）**：2026-12-06 中途断流错误帧版本重建
   （`tsmhub-lume:dev` = `2eb714dfcf24`），容器 `474c334ceb5f` healthy，
   `make smoke` 全 200。上一版 `ad7e95b7b7b6` / `177a194a3580` 保留为回滚点。
 - **部署状态（上一版）**：2026-12-05 首字节预算 + `LUME_STREAM_TIMEOUT` 版本重建
