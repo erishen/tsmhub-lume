@@ -430,12 +430,14 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
    弱默认。验证新口令 200、旧 `admin` 401。（口令不在仓库，也不在本文档中。）
 3. **工作区挂载**：新增 `MCP_FS_ROOT`（默认等于 `WORKSPACE`），mcp-fs 的根目录
    可独立收窄；当前仍指向整个工作区，因为 agent 的读写工具依赖该范围。
-   `agent-httpd` 的 `mcp_tool_runner` 对 `fs__*` 工具做最后一道路径闸门：
+   `agent-httpd` 的 `mcp_call` 对所有 `fs__*` 工具做最后一道路径闸门：
    `path`/`paths`/`source`/`destination` 中只要出现 `.env`、`.env.*`
-   （示例/模板除外）或 `.data` 目录组件，就直接返回
-   `access denied - MCP filesystem refuses .env/.data paths`，不把请求送到
-   `server-filesystem`。因此模型仍可读写普通项目文件，但读不到各项目的
-   凭据文件和 Lume 的会话/备份目录；目录列表仍可能显示这些名字。
+   （示例/模板除外）、`.data`、`.npmrc`/`.netrc`/`.git-credentials`、
+   `config.json`、`credentials*.json`/`secret*.json`、`*.pem`/`*.key`/
+   `*.p12`/`*.pfx`/`*.token`、`id_rsa*`/`id_ed25519*` 等凭据文件名，就直接返回
+   `access denied - MCP filesystem refuses credential or state files`，不把请求送到
+   `server-filesystem`。因此模型仍可读写普通项目文件，但读不到这些凭据、
+   Lume 会话/备份目录；目录列表仍可能显示这些名字。
    要彻底隔离，仍需把 `MCP_FS_ROOT` 收窄到具体任务目录。
 
 ## 热路径优化与回归（2026-12-05）
@@ -483,14 +485,15 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   普通网络断线不发 cancel，因此仍可续传——这就是“断线”和“主动停止”的
   区分点。cancel 标记同 `.sse` 一样由 15min TTL 清理。
 - **部署状态（2026-12-06 MCP 路径闸门 + 日志上限版）**：`tsmhub-lume:dev` =
-  `aa9d50c99d9b`，容器 `3cb55974e54f` healthy，`make smoke` 全 200；
-  arm64 hash `d33a283169e5ef100f60cbf329f82bfe566a55939db30d9ade97c99d681a73ea`，
-  amd64 hash `37c26846796b4f72568888b7c9c1a5b8b40db9b45cd100e78d0a09a568cc6697`。
-  本版新增 `fs__*` 路径闸门（`.env`/`.data` 直接拒绝，工具 API 也走同一道
+  `d60b05f65495`，容器 `c879db7f3c40` healthy，`make smoke` 全 200；
+  arm64 hash `688fd856172b7bed6262c47d3b54fe8e41d88954bed6db8a880d8efc064739c9`，
+  amd64 hash `6d0b90d6fc825c25dc31352406011f18f57dc006e59752935090ab4e5bd50695`。
+  本版新增 `fs__*` 路径闸门（`.env`/`.data` 及 `.npmrc`/`config.json`/私钥等
+  凭据文件名直接拒绝，工具 API 也走同一道
   `mcp_call` 检查）、SSE 日志 8MiB 上限、TTL 15min；本地 19080 用临时
-  `server-filesystem` 实测：`.env`/`.data` 读写/批量/列目录均返回 access denied，
+  `server-filesystem` 实测：`.env`/`.data`/`.npmrc`/`id_rsa`/`.pem`/`config.json` 读写均返回 access denied，
   普通源码可读，`.env.example` 可读；路径组件大小写不敏感（`.ENV`/`.DATA` 同样拒绝）。
-  上一版 `99b4820a3449` / `19b30775788c`、`a3ad4cf9a47f` / `54eb64f36b9d`
+  上一版 `aa9d50c99d9b` / `3cb55974e54f`、`99b4820a3449` / `19b30775788c`、`a3ad4cf9a47f` / `54eb64f36b9d`
   及 `b020f4c89080` / `9e0547d438fd` 保留为回滚点。
 - **部署状态（2026-12-06 续传 + 显式停止版）**：`tsmhub-lume:dev` =
   `b020f4c89080`，容器 `9e0547d438fd` healthy，`make smoke` 全 200；
