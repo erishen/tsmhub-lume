@@ -485,12 +485,14 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   普通网络断线不发 cancel，因此仍可续传——这就是“断线”和“主动停止”的
   区分点。cancel 标记同 `.sse` 一样由 15min TTL 清理。
 - **部署状态（2026-12-06 MCP 路径闸门 + 日志上限版）**：`tsmhub-lume:dev` =
-  `d60b05f65495`，容器 `c879db7f3c40` healthy，`make smoke` 全 200；
+  `d60b05f65495`，容器 `bab52fbdfe9d` healthy，`make smoke` 全 200；
   arm64 hash `688fd856172b7bed6262c47d3b54fe8e41d88954bed6db8a880d8efc064739c9`，
   amd64 hash `6d0b90d6fc825c25dc31352406011f18f57dc006e59752935090ab4e5bd50695`。
   本版新增 `fs__*` 路径闸门（`.env`/`.data` 及 `.npmrc`/`config.json`/私钥等
   凭据文件名直接拒绝，工具 API 也走同一道
-  `mcp_call` 检查）、SSE 日志 8MiB 上限、TTL 15min；本地 19080 用临时
+  `mcp_call` 检查）、SSE 日志 8MiB 上限、TTL 15min；`/tmp` 改为
+  64MiB tmpfs（`noexec,nosuid,nodev`），容器停止即不留 transcript。
+  本地 19080 用临时
   `server-filesystem` 实测：`.env`/`.data`/`.npmrc`/`id_rsa`/`.pem`/`config.json` 读写均返回 access denied，
   普通源码可读，`.env.example` 可读；路径组件大小写不敏感（`.ENV`/`.DATA` 同样拒绝）。
   上一版 `aa9d50c99d9b` / `3cb55974e54f`、`99b4820a3449` / `19b30775788c`、`a3ad4cf9a47f` / `54eb64f36b9d`
