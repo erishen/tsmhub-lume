@@ -192,7 +192,8 @@ export async function agentChat(
 ): Promise<void> {
   const firstByteMs = opts.firstByteMs ?? 15000
   const totalMs = opts.totalMs ?? 180000
-  const maxAttempts = 5
+  const maxReconnects = 5
+  const maxAttempts = maxReconnects + 1
   // One controller per attempt: a per-attempt first-byte timeout aborts only
   // that socket, so a reconnect can start a fresh request. The outer signal
   // and total timer abort whichever attempt is current.
@@ -314,7 +315,7 @@ export async function agentChat(
         if (attemptTimeout && attempt === 1) throw new Error(`Agent ${attemptTimeout}，已自动停止`)
         if (e?.retryable === false) throw e
         if (e?.name === 'AbortError' && !attemptTimeout) throw e
-        if (attempt >= maxAttempts) throw new Error(`Agent 连接中断，重连 ${maxAttempts} 次仍失败`)
+        if (attempt >= maxAttempts) throw new Error(`Agent 连接中断，重连 ${maxReconnects} 次仍失败`)
         // 指数退避：300ms, 600ms, 1.2s, 2.4s；总时长仍受 totalMs 约束。
         await sleep(Math.min(4000, 300 * 2 ** (attempt - 1)))
       } finally {
