@@ -27,6 +27,11 @@ for v in $(env | sed -n 's/^\(TSM_HUB_KEY_[A-Za-z0-9_]*\)=.*/\1/p'); do
   unset "$v" 2>/dev/null || true
 done
 
+# 功能开关必须显式打开：tsm-hub 已下线，流式/工具/管理只读没有可回落的代理路径，
+# 开关一旦缺失就是 502。开发机靠 .env（gitignored）提供这几项，CI 是干净
+# checkout 没有 .env —— 不显式设置时套件测的是「本机环境」，本地全绿、CI 全红。
+export LUME_SELF_ROUTE=on LUME_STREAM_ROUTE=on LUME_TOOLS_ROUTE=on LUME_ADMIN_LOCAL=on
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LUME="$ROOT/vendor/lume/bin/lume"
 ENTRY="$ROOT/tsmhub_lume.lume"
