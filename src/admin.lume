@@ -18,7 +18,9 @@ if (AD_ENV != null and str(AD_ENV) != "") { AD = str(AD_ENV); }
 
 func local_on(name) {
   let v = env("LUME_ADMIN_LOCAL");
-  if (v == null or str(v) == "") { return false; }
+  // 未配置 = 本地读：tsm-hub 已下线，代理分支只剩连接失败 → 502，默认代理
+  // 会让「不带 .env 的新部署」所有管理只读端点全红。显式 off 仍可整体关闭。
+  if (v == null or str(v) == "") { return true; }
   let s = str(v);
   if (s == "on" or s == "all") { return true; }
   for (n in split(s, ",")) { if (trim(str(n)) == name) { return true; } }
