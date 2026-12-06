@@ -158,6 +158,11 @@ services:
       - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:rw
       # 技能库（config.settings.skills_dir=/skills/resolve-skills/skills），原挂在 tsm-hub
       - ${TSM_HUB_SKILLS:-../tsm-hub/skills}:/skills:ro
+    # SSE resume journals contain full chat/tool text. Keep them in memory,
+    # not the overlay filesystem: TTL and 0600 still apply, but a stopped
+    # container cannot leave transcripts behind in /tmp.
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
     networks:
       tsm-hub_default:
         aliases:
