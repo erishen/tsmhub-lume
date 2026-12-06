@@ -3,7 +3,8 @@
 #
 # 覆盖 0.15.3 C 运行时新增的首字节预算：
 #   1) 主候选响应头慢于均分份额时，按份额放弃并切备候选，总耗时接近份额；
-#   2) 响应头已返回后的慢 body 仍使用总预算，不会被首字节份额提前截断。
+#   2) 响应头已返回后的慢 body 仍使用总预算，不会被首字节份额提前截断；
+#   3) 响应头后上游断流时补 OpenAI 兼容的 data 错误帧，而不是静默半截。
 #
 # 旧版 lume（无 targets/on_attempt）不支持该路径，脚本显式 SKIP。
 # 依赖：python3、curl；临时实例和 mock 自动清理。
@@ -44,6 +45,7 @@ PY
 HEADS_PORT="$(free_port)"
 GOOD_PORT="$(free_port)"
 BODY_PORT="$(free_port)"
+MID_PORT="$(free_port)"
 LUME_PORT="$(free_port)"
 
 cat > "$TMPDIR_S/mock.py" <<'PY'
@@ -75,6 +77,29 @@ for spec in "$HEADS_PORT 4 head $TMPDIR_S/headslow.log" \
   MOCK_PIDS+=("$!"); disown "$!" 2>/dev/null || true
 done
 
+cat > "$TMPDIR_S/trunc.py" <<'PYX'
+import sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port = int(sys.argv[1])
+body = b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' \
+       b'data: {"choices":[{"delta":{"content":"never"}}]}\n\n' \
+       b'data: [DONE]\n\n'
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body[:40]); self.wfile.flush()
+        time.sleep(0.2)
+        self.close_connection = True
+        self.connection.close()
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+PYX
+python3 "$TMPDIR_S/trunc.py" "$MID_PORT" >/dev/null 2>&1 &
+MOCK_PIDS+=("$!"); disown "$!" 2>/dev/null || true
+
 cat > "$TMPDIR_S/app.lume" <<LUME
 get "/head", (req) => {
   return { proxy_stream: { targets: [
@@ -85,6 +110,11 @@ get "/head", (req) => {
 get "/body", (req) => {
   return { proxy_stream: { targets: [
     { id: "bodyslow", url: "http://127.0.0.1:$BODY_PORT/v1", method: "POST", body: "{}" }
+  ], timeout: 6, allow_private: true } };
+};
+get "/mid", (req) => {
+  return { proxy_stream: { targets: [
+    { id: "mid", url: "http://127.0.0.1:$MID_PORT/v1", method: "POST", body: "{}" }
   ], timeout: 6, allow_private: true } };
 };
 run();
@@ -108,6 +138,7 @@ curl_one() {
 
 read -r HEAD_CODE HEAD_TIME <<<"$(curl_one /head "$TMPDIR_S/head.out")"
 read -r BODY_CODE BODY_TIME <<<"$(curl_one /body "$TMPDIR_S/body.out")"
+read -r MID_CODE MID_TIME <<<"$(curl_one /mid "$TMPDIR_S/mid.out")"
 
 fail=0
 check() { if ! eval "$1"; then echo "FAIL: $2"; fail=1; fi; }
@@ -121,9 +152,11 @@ check '[ "$BODY_CODE" = 200 ]' "body route returned $BODY_CODE"
 check 'grep -q "\[DONE\]" "$TMPDIR_S/body.out"' "slow body response incomplete"
 check 'python3 -c "import sys; sys.exit(0 if 3.5 <= float(sys.argv[1]) <= 6.0 else 1)" "$BODY_TIME"' "body deadline took ${BODY_TIME}s (want 3.5-6.0s)"
 check '[ "$(wc -l < "$TMPDIR_S/bodyslow.log")" -eq 1 ]' "slow body candidate hit count"
+check '[ "$MID_CODE" = 200 ]' "midstream route returned $MID_CODE"
+check 'grep -q "upstream_interrupted" "$TMPDIR_S/mid.out"' "midstream error frame missing"
 
 if [ "$fail" -ne 0 ]; then
   echo "--- lume log ---"; tail -30 "$TMPDIR_S/lume.log"
   exit 1
 fi
-echo "OK: head budget failover + body not truncated (head ${HEAD_TIME}s, body ${BODY_TIME}s)"
+echo "OK: head budget failover + body not truncated + midstream error frame (head ${HEAD_TIME}s, body ${BODY_TIME}s)"
