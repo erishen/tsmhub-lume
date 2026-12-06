@@ -467,12 +467,12 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   继续 tail 到 `done`，不会重新请求模型。上游模型断流仍写入明确 `error` 帧，
   重连只回放错误，不会无损续写。前端 `agent.ts` 自动重连 5 次（300ms 指数退避），
   整体仍受 180s 上限约束；`done` 后客户端主动 cancel 连接。
-- **部署状态（2026-12-06 续传版）**：`tsmhub-lume:dev` = `844da5a25326`，
-  容器 `bb216a9c9f8d` healthy，`make smoke` 全 200；arm64 二进制
+- **部署状态（2026-12-06 续传版）**：`tsmhub-lume:dev` = `d39db29d1480`，
+  容器 `e15a9734ea29` healthy，`make smoke` 全 200；arm64 二进制
   `lume-0.15.3-arm64` hash `191cbc32eee987e1f185ccd91785ddf2061b92cb0dc8e1df98c30d58a7bd646a`，
   amd64 hash `dbb9b8c20e9d1e937b68669978b947be89f2d24281229ec5a64fdaf9dd4efc69`。
-  上一版 `b238f81531b7` / `16b44d16811c`、`2eb714dfcf24` / `474c334ceb5f`
-  保留为回滚点。
+  上一版 `844da5a25326` / `bb216a9c9f8d`、`b238f81531b7` / `16b44d16811c`、
+  `2eb714dfcf24` / `474c334ceb5f` 保留为回滚点。
 - **部署状态（上一版，中途断流错误帧）**：2026-12-06 中途断流错误帧版本重建
   （`tsmhub-lume:dev` = `2eb714dfcf24`），容器 `474c334ceb5f` healthy，
   `make smoke` 全 200。上一版 `ad7e95b7b7b6` / `177a194a3580` 保留为回滚点。
