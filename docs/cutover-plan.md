@@ -429,8 +429,14 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
    写入 gitignored `.env` 的 `GRAFANA_ADMIN_PASSWORD`；compose 去掉 `:-admin`
    弱默认。验证新口令 200、旧 `admin` 401。（口令不在仓库，也不在本文档中。）
 3. **工作区挂载**：新增 `MCP_FS_ROOT`（默认等于 `WORKSPACE`），mcp-fs 的根目录
-   可独立收窄；当前仍指向整个工作区，因为 agent 的读写工具依赖该范围，
-   收窄会改变功能，需按实际任务目录再定。
+   可独立收窄；当前仍指向整个工作区，因为 agent 的读写工具依赖该范围。
+   `agent-httpd` 的 `mcp_tool_runner` 对 `fs__*` 工具做最后一道路径闸门：
+   `path`/`paths`/`source`/`destination` 中只要出现 `.env`、`.env.*`
+   （示例/模板除外）或 `.data` 目录组件，就直接返回
+   `access denied - MCP filesystem refuses .env/.data paths`，不把请求送到
+   `server-filesystem`。因此模型仍可读写普通项目文件，但读不到各项目的
+   凭据文件和 Lume 的会话/备份目录；目录列表仍可能显示这些名字。
+   要彻底隔离，仍需把 `MCP_FS_ROOT` 收窄到具体任务目录。
 
 ## 热路径优化与回归（2026-12-05）
 
@@ -462,9 +468,10 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   只能直接断开。回归加入 `scripts/test_stream_head_budget.sh` 的 `/mid` 用例。
 - **客户端断线续传**：`agent-httpd` 聊天输出层新增事件日志。初次请求由服务端生成
   128-bit `streamId`，以 `meta` 事件下发；每个 SSE 事件带 `id: N`，并先追加到
-  `/tmp/lume-chat-<streamId>.sse`（0600、`O_EXCL|O_NOFOLLOW`、TTL 1h）再写客户端。
+  `/tmp/lume-chat-<streamId>.sse`（0600、`O_EXCL|O_NOFOLLOW`、TTL 15min、
+  单条日志上限 8MiB）再写客户端。
   客户端断线后带 `streamId` + `after` 重连，服务端只回放 `id > after` 的事件并
-  继续 tail 到 `done`，不会重新请求模型。上游模型断流仍写入明确 `error` 帧，
+  继续 tail 到 `done`（tail 最长 180s，与客户端总预算对齐），不会重新请求模型。上游模型断流仍写入明确 `error` 帧，
   重连只回放错误，不会无损续写。前端 `agent.ts` 自动重连 5 次（300ms 指数退避），
   整体仍受 180s 上限约束；`done` 后客户端主动 cancel 连接。
 - **显式停止**：用户点「停止」、切会话或页面卸载时，前端优先用
@@ -474,7 +481,16 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   4 个事件和每次心跳检查该标记，命中后关闭并删除 `.sse`、置 `ok=0`，
   ReAct 循环随之停止；之后的 replay 返回 `stream canceled` + `done`。
   普通网络断线不发 cancel，因此仍可续传——这就是“断线”和“主动停止”的
-  区分点。cancel 标记同 `.sse` 一样由 1h TTL 清理。
+  区分点。cancel 标记同 `.sse` 一样由 15min TTL 清理。
+- **部署状态（2026-12-06 MCP 路径闸门 + 日志上限版）**：`tsmhub-lume:dev` =
+  `99b4820a3449`，容器 `19b30775788c` healthy，`make smoke` 全 200；
+  arm64 hash `7c1aebc84d37620dfdbbeb645fc230c17b666a3916fd09a7725627608a078bcf`，
+  amd64 hash `760085b6631fb9f7d05d97f361f941b664d57324f304bbc4e23cfad5edc1e022`。
+  本版新增 `fs__*` 路径闸门（`.env`/`.data` 直接拒绝，工具 API 也走同一道
+  `mcp_call` 检查）、SSE 日志 8MiB 上限、TTL 15min；本地 19080 用临时
+  `server-filesystem` 实测：`.env`/`.data` 读写/批量/列目录均返回 access denied，
+  普通源码可读，`.env.example` 可读。上一版 `a3ad4cf9a47f` / `54eb64f36b9d`
+  及 `b020f4c89080` / `9e0547d438fd` 保留为回滚点。
 - **部署状态（2026-12-06 续传 + 显式停止版）**：`tsmhub-lume:dev` =
   `b020f4c89080`，容器 `9e0547d438fd` healthy，`make smoke` 全 200；
   arm64 二进制 `lume-0.15.3-arm64` hash
