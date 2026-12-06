@@ -467,12 +467,22 @@ BillingAuthority string `json:"billing_authority"` // "tsm-hub"(默认) | "lume"
   继续 tail 到 `done`，不会重新请求模型。上游模型断流仍写入明确 `error` 帧，
   重连只回放错误，不会无损续写。前端 `agent.ts` 自动重连 5 次（300ms 指数退避），
   整体仍受 180s 上限约束；`done` 后客户端主动 cancel 连接。
-- **部署状态（2026-12-06 续传版）**：`tsmhub-lume:dev` = `d39db29d1480`，
-  容器 `e15a9734ea29` healthy，`make smoke` 全 200；arm64 二进制
-  `lume-0.15.3-arm64` hash `191cbc32eee987e1f185ccd91785ddf2061b92cb0dc8e1df98c30d58a7bd646a`，
-  amd64 hash `dbb9b8c20e9d1e937b68669978b947be89f2d24281229ec5a64fdaf9dd4efc69`。
-  上一版 `844da5a25326` / `bb216a9c9f8d`、`b238f81531b7` / `16b44d16811c`、
-  `2eb714dfcf24` / `474c334ceb5f` 保留为回滚点。
+- **显式停止**：用户点「停止」、切会话或页面卸载时，前端优先用
+  `navigator.sendBeacon`、回退 `fetch keepalive` 发送
+  `{"streamId":"<id>","cancel":true}`。网关只创建
+  `/tmp/lume-chat-<streamId>.cancel`（0600），不调用模型；活动 SSE 线程每
+  4 个事件和每次心跳检查该标记，命中后关闭并删除 `.sse`、置 `ok=0`，
+  ReAct 循环随之停止；之后的 replay 返回 `stream canceled` + `done`。
+  普通网络断线不发 cancel，因此仍可续传——这就是“断线”和“主动停止”的
+  区分点。cancel 标记同 `.sse` 一样由 1h TTL 清理。
+- **部署状态（2026-12-06 续传 + 显式停止版）**：`tsmhub-lume:dev` =
+  `b020f4c89080`，容器 `9e0547d438fd` healthy，`make smoke` 全 200；
+  arm64 二进制 `lume-0.15.3-arm64` hash
+  `0d92626feab788df231dc854bb3f0ce8fa6c429ddde639fd0bc28e4a43401834`，
+  amd64 hash `705982920798222a64e0f608525bf520559f0bf00534b0a41e02edf2a916668b`。
+  上一版 `d39db29d1480` / `e15a9734ea29`、`844da5a25326` / `bb216a9c9f8d`、
+  `b238f81531b7` / `16b44d16811c`、`2eb714dfcf24` / `474c334ceb5f`
+  保留为回滚点。
 - **部署状态（上一版，中途断流错误帧）**：2026-12-06 中途断流错误帧版本重建
   （`tsmhub-lume:dev` = `2eb714dfcf24`），容器 `474c334ceb5f` healthy，
   `make smoke` 全 200。上一版 `ad7e95b7b7b6` / `177a194a3580` 保留为回滚点。

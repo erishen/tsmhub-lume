@@ -178,6 +178,33 @@ export interface AgentChatOptions {
   totalMs?: number
 }
 
+// 显式停止：用户点「停止」/ 打开新会话时，HTTP 断开本身也可能是网络抖动，
+// 网关无法只凭 socket 断开区分两者。这里额外发一个 cancel 标记，让服务端
+// 立即丢弃日志并停止 ReAct 循环，而不是为了续传继续生成。
+// sendBeacon 优先：页面卸载/切后台时普通 fetch 可能来不及发出；不回读响应。
+export function cancelAgentStream(streamId: string): void {
+  if (!streamId) return
+  const body = JSON.stringify({ streamId, cancel: true })
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([body], { type: 'application/json' })
+      if (navigator.sendBeacon('/react/api/chat', blob)) return
+    }
+  } catch {
+    /* Beacon 不可用时退回 keepalive fetch */
+  }
+  try {
+    void fetch('/react/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true,
+    }).catch(() => {})
+  } catch {
+    /* 页面正在卸载：尽力而为 */
+  }
+}
+
 // 发送一条消息并消费 SSE 流，逐事件回调。抛错 = 网络 / HTTP 层失败；
 // 调用方用 AbortController 实现「停止」（AbortError 由调用方静默处理）。
 // 另外内置双重超时：首字节 + 整体。超时会 abort 内部控制器并抛明确错误，
@@ -330,5 +357,10 @@ export async function agentChat(
   } finally {
     window.clearTimeout(totalTimer)
     if (signal) signal.removeEventListener('abort', relayAbort)
+    // Any terminal exit without done means this client will not consume the
+    // stream anymore. Stop the server instead of letting it generate only for
+    // a journal nobody will replay. A user stop, a hard timeout and exhausted
+    // retries all land here; a normal done does not.
+    if (streamId && !sawDone) cancelAgentStream(streamId)
   }
 }
