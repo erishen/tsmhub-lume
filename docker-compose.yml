@@ -120,6 +120,9 @@ services:
       TSM_HUB_KEY_GROQ: ${TSM_HUB_KEY_GROQ:-}
       TSM_HUB_KEY_MODELSCOPE: ${TSM_HUB_KEY_MODELSCOPE:-}
       TSM_HUB_KEY_TEAMOROUTER: ${TSM_HUB_KEY_TEAMOROUTER:-}
+      TSM_HUB_KEY_XUNFEI_MAAS: ${TSM_HUB_KEY_XUNFEI_MAAS:-}
+      TSM_HUB_KEY_HUOSHAN: ${TSM_HUB_KEY_HUOSHAN:-}
+      TSM_HUB_KEY_BAIDU_QIANFAN: ${TSM_HUB_KEY_BAIDU_QIANFAN:-}
       # A2A peer 面（可选）：未设 PEER_ROOT/PEER_SHARED 时 /peer/* 天然 fail-closed(401)。
       # 与 tsm-hub 共用 PEER_ROOT 时，tsmh ub-lume 即成为可签名调用的能力节点。
       PEER_NAME: ${PEER_NAME:-tsmhub-lume}
@@ -155,9 +158,9 @@ services:
       # admin.token 仍是 0600，仅容器用户可读。
       - ./.data:/app/.data
       # 管理面本地化：只读挂载 tsm-hub 的数据目录（停 tsm-hub 后仍可读）
-      - ${TSM_HUB_DATA:-../tsm-hub/data}:/app/tsmhub-data:rw
+      - ${TSM_HUB_DATA:-./data}:/app/tsmhub-data:rw
       # 技能库（config.settings.skills_dir=/skills/resolve-skills/skills），原挂在 tsm-hub
-      - ${TSM_HUB_SKILLS:-../tsm-hub/skills}:/skills:ro
+      - ${TSM_HUB_SKILLS:-./skills}:/skills:ro
     # SSE resume journals contain full chat/tool text. Keep them in memory,
     # not the overlay filesystem: TTL and 0600 still apply, but a stopped
     # container cannot leave transcripts behind in /tmp.

@@ -12,6 +12,9 @@
 #   make stop        停掉本端口上的服务
 #   make smoke       对运行中的服务做一次只读 HTTP 冒烟
 #   make docker      构建镜像并起容器（127.0.0.1:19070）
+#   make privacy-check 提交前隐私门禁（凭据/绝对路径/私有标识/内网 IP）
+#   make install-hooks 启用版本化 pre-commit（core.hooksPath → scripts/hooks）
+#   make logs-rotate  按 deploy/logrotate.conf 模板轮转 logs/
 #
 # 网关接管原 tsm-hub 端口：容器内 9070 / 宿主 19070；管理口令用 TSM_ADMIN 环境变量传入
 # （不能叫 TOKEN —— Lume 的 env() 会屏蔽那类变量名）。
@@ -23,6 +26,8 @@ PORT     ?= 8097
 # `make smoke SMOKE_BASE=http://127.0.0.1:8097` 覆盖。
 SMOKE_BASE ?= http://127.0.0.1:19070
 TSM_BASE ?= http://127.0.0.1:9070
+# make alert-check --live 用：Prometheus 宿主端口
+PROM_URL ?= http://127.0.0.1:19092
 
 # lume 版本/SHA 的唯一数据源（lume.version），供 Makefile / shell / CI 共用。
 # 升级 lume：改 lume.version，并替换仓库根目录的 lume-0.15.3-{arm64,amd64}。
@@ -43,7 +48,7 @@ endif
 DOCKER_PREREQ :=
 DOCKER_LUME_BASE = bash scripts/build_lume_base.sh $(LUME_BIN) $(LUME_BIN_IMAGE)
 
-.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-stream-head-budget test-large-body run dev stop smoke clean logs-clean docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test
+.PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-stream-head-budget test-large-body run dev stop smoke clean logs-clean logs-rotate docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test dashboard-check alert-check privacy-check install-hooks
 
 vendor:
 	@bash scripts/vendor_lume.sh
@@ -152,7 +157,39 @@ clean:
 	@rm -rf node_modules
 
 # Lume 把访问日志写进 logs/access.log，长期运行会增长（默认安全：0600、
-# 不记录 query string 与请求体）。手动截断即可，无需引入 logrotate。
+# 不记录 query string 与请求体）。轮转见 logs-rotate，应急可直接 logs-clean。
 logs-clean:
 	@rm -f logs/*.log 2>/dev/null || true
 	@echo "✓ 已清空 logs/（Lume 下次写访问日志会重建）"
+
+## logs-rotate: 渲染模板后执行一次轮转（模板用 __REPO_ROOT__ 占位，本机路径不入库）
+logs-rotate:
+	@sed "s|__REPO_ROOT__|$$(pwd)|" deploy/logrotate.conf > .data/logrotate.generated.conf
+	@logrotate -s .data/logrotate.state .data/logrotate.generated.conf
+	@echo "✓ 已按 deploy/logrotate.conf 轮转 logs/"
+
+# ===== 监控栈门禁（2026-12 从 tsm-hub 迁入，栈由 docker-compose.services.yml 启动）=====
+
+## dashboard-check: Grafana 面板结构 + PromQL 形态（纯标准库，无需容器）
+dashboard-check:
+	@python3 -S deploy/check_dashboards.py
+
+## alert-check: 钉钉桥单测 + MCP 桥 /metrics 冒烟 + 面板静态/live 校验 + AM/Prometheus 配置（需监控栈已 up）
+alert-check:
+	@python3 -S -m unittest discover -s deploy -p 'test_*.py'
+	@sh deploy/test_mcp_gateway_metrics.sh
+	@python3 -S deploy/check_dashboards.py --live $(PROM_URL)
+	@docker compose -f docker-compose.services.yml exec -T alertmanager amtool check-config /etc/alertmanager/alertmanager.yml
+	@docker compose -f docker-compose.services.yml exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+	@docker compose -f docker-compose.services.yml exec -T prometheus promtool check rules /etc/prometheus/prometheus.rules.yml
+
+# ===== 隐私门禁（2026-12 从 tsm-hub 迁入）：扫「下一次提交真正会带出去的内容」=====
+
+## privacy-check: 凭据 / 构建机绝对路径 / 私有标识 / 内网 IP（只打印文件行号与规则名，绝不回显命中内容）
+privacy-check:
+	@python3 -S scripts/tree-privacy-check.py
+
+## install-hooks: 启用版本化 pre-commit（写入本机 core.hooksPath，仅本仓生效）
+install-hooks:
+	@git config core.hooksPath scripts/hooks
+	@echo "✓ core.hooksPath → scripts/hooks"

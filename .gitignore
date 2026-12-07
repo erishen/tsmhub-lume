@@ -30,3 +30,6 @@ deploy/mcp-sandbox/mcp-sandbox-linux-arm64
 
 # sandbox-proxy 的 linux 二进制由 deploy/socket-proxy/build.sh 生成
 deploy/socket-proxy/socket-proxy
+
+# 运行时数据（config.json / audit.db / GLM 守护状态），不入库
+data/

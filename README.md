@@ -1,5 +1,7 @@
 # tsmhub-lume
 
+> **This repo is the single runtime owner** (since 2026-12): the monitoring stack (Prometheus 19092 / Alertmanager 19093 / Grafana 19091 / DingTalk bridge / blackbox), MCP bridge build contexts, Grafana dashboards and alert rules, plus the gateway config (`data/config.json`, gitignored) and skills library (`skills/`, resolve-skills submodule) all live here. `docker-compose.yml` runs the gateway and sandbox; `docker-compose.services.yml` runs monitoring and MCP. `make alert-check` / `make dashboard-check` are the monitoring gates. Runtime dependencies on `../tsm-hub` are zero.
+
 **A Lume + React console for tsm-hub**: a single Lume process serves the static site, SPA fallback, and a same-origin JSON BFF, wrapping the management REST API of [tsm-hub](../tsm-hub) (a home-grown LLM gateway with custom keys and smart routing) into a console that the browser can use directly.
 
 > Positioning: this is tsm-hub's **second web layer**, not a replacement for the original admin console. tsm-hub natively hosts an Angular console via Go `embed`, where the browser calls `/api/admin/*` directly (supplying its own `X-Admin-Token`). Here we switch to **Lume hosting + server-side credential injection**: the browser communicates only with Lume over same-origin requests; the admin password and `sk-tr-` client key stay inside the Lume process and never land in `localStorage` or the page source.

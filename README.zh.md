@@ -4,6 +4,12 @@
 把 [tsm-hub](../tsm-hub)（自制 Key + 智能路由的 LLM 网关）的管理 REST API 包装成一个
 浏览器可直接用的控制台。
 
+> **本仓库是运行时唯一归属**：监控栈（Prometheus 19092 / Alertmanager 19093 / Grafana 19091 / 钉钉桥 / blackbox）、
+> MCP 桥构建上下文、Grafana 面板与告警规则，以及网关配置（`data/config.json`，gitignored）与技能库
+> （`skills/`，resolve-skills submodule）都在本仓库内。`docker-compose.yml` 起网关与沙箱，
+> `docker-compose.services.yml` 起监控与 MCP 栈；`make alert-check` / `make dashboard-check` 是监控门禁。
+> 对 `../tsm-hub` 的运行时依赖已清零。
+
 > 定位：这是 tsm-hub 的**第二 Web 层**，不是替换原管理台。tsm-hub 原生用 Go `embed` 托管
 > Angular 控制台，浏览器直接打 `/api/admin/*`（要自己带 `X-Admin-Token`）。这里换成
 > **Lume 托管 + 服务端注入口令**：浏览器只与 Lume 同源通信，管理口令和 `sk-tr-` 客户端 Key
