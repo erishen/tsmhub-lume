@@ -82,8 +82,9 @@ else
 
   # Linux x86：优先用仓库自带的 0.15.3（含流式 failover）。官方 0.15.1 不认识
   # targets/on_attempt，跑回归会静默降级，所以这里用同源二进制让 CI 也真跑新语义。
-  # 该二进制必须是静态构建（含静态 OpenSSL），不依赖 runner 的 musl/glibc；
-  # 由 lume 仓 docker/lume-bin.ssl.Dockerfile 产出（debian + libssl-dev + -static）。
+  # 该二进制必须是 musl 静态构建（含静态 OpenSSL / sqlite），不依赖 runner 的
+  # loader；由本仓 docker/lume-static.Dockerfile 在 alpine:3.20 上产出，
+  # 编译期 OPENSSLDIR=/etc/ssl/certs，Alpine 生产与 Ubuntu CI 通用。
   LOCAL_AMD64="$ROOT/lume-0.15.3-amd64"
   if [ "$os" = "linux" ] && [ "$carch" = "x64" ] && [ -f "$LOCAL_AMD64" ]; then
     # 只有在当前机器上真能跑起来才安装；跑不起来直接 FAIL，绝不静默退回 0.15.1。
@@ -92,7 +93,7 @@ else
     amd64_ver="$("$LOCAL_AMD64" --version 2>/dev/null || true)"
     if [ ! -x "$LOCAL_AMD64" ] || [ "$amd64_ver" != "lume 0.15.3" ]; then
       echo "✗ 仓库自带 $(basename "$LOCAL_AMD64") 在当前机器不可执行（version 输出: '${amd64_ver:-<空>}'）" >&2
-      echo "  它必须是无动态依赖的静态构建（lume 仓 docker/lume-bin.ssl.Dockerfile 产出）。" >&2
+      echo "  它必须是无动态依赖的 musl 静态构建（见 docker/lume-static.Dockerfile）。" >&2
       echo "  拒绝退回 ${LUME_VERSION}：0.15.1 缺少 targets/on_attempt，failover 回归会被静默跳过。" >&2
       exit 1
     fi
