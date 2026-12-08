@@ -42,6 +42,22 @@ s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.clos
 PY
 }
 
+# mock 是后台 python 进程，启动到真正 bind 需要时间；不等就绪就发请求，
+# 慢机器（CI runner）上会连到未监听端口，proxy_stream 立刻 502 并断定为失败。
+wait_port() { # $1=port $2=label
+  local p="$1" label="$2" i
+  for i in $(seq 1 40); do
+    if python3 -c 'import socket,sys
+s=socket.socket(); s.settimeout(0.5)
+sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$p" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "FAIL: $label mock (127.0.0.1:$p) 未就绪" >&2
+  return 1
+}
+
 HEADS_PORT="$(free_port)"
 GOOD_PORT="$(free_port)"
 BODY_PORT="$(free_port)"
@@ -76,6 +92,9 @@ for spec in "$HEADS_PORT 4 head $TMPDIR_S/headslow.log" \
   python3 "$TMPDIR_S/mock.py" "$1" "$2" "$3" "$4" >/dev/null 2>&1 &
   MOCK_PIDS+=("$!"); disown "$!" 2>/dev/null || true
 done
+for p in "$HEADS_PORT" "$GOOD_PORT" "$BODY_PORT"; do
+  wait_port "$p" mock || exit 1
+done
 
 cat > "$TMPDIR_S/trunc.py" <<'PYX'
 import sys, time
@@ -99,6 +118,7 @@ HTTPServer(("127.0.0.1", port), H).serve_forever()
 PYX
 python3 "$TMPDIR_S/trunc.py" "$MID_PORT" >/dev/null 2>&1 &
 MOCK_PIDS+=("$!"); disown "$!" 2>/dev/null || true
+wait_port "$MID_PORT" trunc || exit 1
 
 cat > "$TMPDIR_S/app.lume" <<LUME
 get "/head", (req) => {
@@ -146,12 +166,12 @@ check() { if ! eval "$1"; then echo "FAIL: $2"; fail=1; fi; }
 check '[ "$HEAD_CODE" = 200 ]' "head route returned $HEAD_CODE"
 check 'grep -q "\[DONE\]" "$TMPDIR_S/head.out"' "head response incomplete"
 check 'python3 -c "import sys; sys.exit(0 if 2.5 <= float(sys.argv[1]) <= 5.0 else 1)" "$HEAD_TIME"' "head failover took ${HEAD_TIME}s (want 2.5-5.0s)"
-check '[ "$(wc -l < "$TMPDIR_S/headslow.log")" -eq 1 ]' "slow head candidate hit count"
-check '[ "$(wc -l < "$TMPDIR_S/good.log")" -eq 1 ]' "backup candidate hit count"
+check '[ "$(wc -l < "$TMPDIR_S/headslow.log" 2>/dev/null || echo 0)" -eq 1 ]' "slow head candidate hit count"
+check '[ "$(wc -l < "$TMPDIR_S/good.log" 2>/dev/null || echo 0)" -eq 1 ]' "backup candidate hit count"
 check '[ "$BODY_CODE" = 200 ]' "body route returned $BODY_CODE"
 check 'grep -q "\[DONE\]" "$TMPDIR_S/body.out"' "slow body response incomplete"
 check 'python3 -c "import sys; sys.exit(0 if 3.5 <= float(sys.argv[1]) <= 6.0 else 1)" "$BODY_TIME"' "body deadline took ${BODY_TIME}s (want 3.5-6.0s)"
-check '[ "$(wc -l < "$TMPDIR_S/bodyslow.log")" -eq 1 ]' "slow body candidate hit count"
+check '[ "$(wc -l < "$TMPDIR_S/bodyslow.log" 2>/dev/null || echo 0)" -eq 1 ]' "slow body candidate hit count"
 check '[ "$MID_CODE" = 200 ]' "midstream route returned $MID_CODE"
 check 'grep -q "upstream_interrupted" "$TMPDIR_S/mid.out"' "midstream error frame missing"
 
