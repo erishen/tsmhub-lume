@@ -42,32 +42,30 @@ s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.clos
 PY
 }
 
-# mock 是后台 python 进程，启动到真正 bind 需要时间；不等就绪就发请求，
-# 慢机器（CI runner）上会连到未监听端口，proxy_stream 立刻 502 并断定为失败。
-wait_port() { # $1=port $2=label
-  local p="$1" label="$2" i
-  for i in $(seq 1 40); do
-    if python3 -c 'import socket,sys
-s=socket.socket(); s.settimeout(0.5)
-sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$p" 2>/dev/null; then
+# 端口分配采用"mock 自绑端口 0 后上报"模式：内核在 bind 时原子分配，mock 进程
+# 持有到退出，不存在"先抽样、后绑定"的窗口。GH runner 上后台进程（监控
+# agent 等）会在窗口期抢走抽样到的 ephemeral 端口：mock bind 失败静默死亡
+# （stderr 原来被 /dev/null 吞掉），wait_port 反而连上抢占者照常通过，随后
+# lume 连到抢占者被立即重置 -> proxy_stream 秒回 502（2026-12-08 CI 实证，
+# 12-06 b0f0bf1 的 hotpath mock 不可达同源）。stderr 一律落盘便于诊断。
+wait_mock_port() { # $1=name -> 输出端口
+  local name="$1" i
+  for i in $(seq 1 50); do
+    if [ -s "$TMPDIR_S/$name.port" ]; then
+      cat "$TMPDIR_S/$name.port"
       return 0
     fi
-    sleep 0.25
+    sleep 0.1
   done
-  echo "FAIL: $label mock (127.0.0.1:$p) 未就绪" >&2
+  echo "FAIL: $name mock 未绑定端口，stderr：" >&2
+  cat "$TMPDIR_S/$name.err" >&2
   return 1
 }
-
-HEADS_PORT="$(free_port)"
-GOOD_PORT="$(free_port)"
-BODY_PORT="$(free_port)"
-MID_PORT="$(free_port)"
-LUME_PORT="$(free_port)"
 
 cat > "$TMPDIR_S/mock.py" <<'PY'
 import sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-port, delay, where, log = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3], sys.argv[4]
+where, delay, log = sys.argv[1], float(sys.argv[2]), sys.argv[3]
 class H(BaseHTTPRequestHandler):
     def do_POST(self):
         with open(log, "a") as f: f.write("1\n")
@@ -82,24 +80,26 @@ class H(BaseHTTPRequestHandler):
             time.sleep(delay)
         self.wfile.write(body)
     def log_message(self, *a): pass
-HTTPServer(("127.0.0.1", port), H).serve_forever()
+srv = HTTPServer(("127.0.0.1", 0), H)
+print(srv.server_address[1], flush=True)
+srv.serve_forever()
 PY
 
-for spec in "$HEADS_PORT 4 head $TMPDIR_S/headslow.log" \
-            "$GOOD_PORT 0 head $TMPDIR_S/good.log" \
-            "$BODY_PORT 4 body $TMPDIR_S/bodyslow.log"; do
-  set -- $spec
-  python3 "$TMPDIR_S/mock.py" "$1" "$2" "$3" "$4" >/dev/null 2>&1 &
+launch_mock() { # $1=name 其余=python 参数；stdout=端口上报 stderr=诊断落盘
+  local name="$1"; shift
+  python3 "$@" > "$TMPDIR_S/$name.port" 2> "$TMPDIR_S/$name.err" &
   MOCK_PIDS+=("$!"); disown "$!" 2>/dev/null || true
-done
-for p in "$HEADS_PORT" "$GOOD_PORT" "$BODY_PORT"; do
-  wait_port "$p" mock || exit 1
-done
+}
+launch_mock headslow "$TMPDIR_S/mock.py" head 4 "$TMPDIR_S/headslow.log"
+launch_mock good     "$TMPDIR_S/mock.py" head 0 "$TMPDIR_S/good.log"
+launch_mock bodyslow "$TMPDIR_S/mock.py" body 4 "$TMPDIR_S/bodyslow.log"
+HEADS_PORT="$(wait_mock_port headslow)" || exit 1
+GOOD_PORT="$(wait_mock_port good)" || exit 1
+BODY_PORT="$(wait_mock_port bodyslow)" || exit 1
 
 cat > "$TMPDIR_S/trunc.py" <<'PYX'
 import sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-port = int(sys.argv[1])
 body = b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' \
        b'data: {"choices":[{"delta":{"content":"never"}}]}\n\n' \
        b'data: [DONE]\n\n'
@@ -114,11 +114,15 @@ class H(BaseHTTPRequestHandler):
         self.close_connection = True
         self.connection.close()
     def log_message(self, *a): pass
-HTTPServer(("127.0.0.1", port), H).serve_forever()
+srv = HTTPServer(("127.0.0.1", 0), H)
+print(srv.server_address[1], flush=True)
+srv.serve_forever()
 PYX
-python3 "$TMPDIR_S/trunc.py" "$MID_PORT" >/dev/null 2>&1 &
-MOCK_PIDS+=("$!"); disown "$!" 2>/dev/null || true
-wait_port "$MID_PORT" trunc || exit 1
+launch_mock mid "$TMPDIR_S/trunc.py"
+MID_PORT="$(wait_mock_port mid)" || exit 1
+
+# mock 全部绑定后最后抽 lume 端口：不会撞上 mock 已持有的端口。
+LUME_PORT="$(free_port)"
 
 cat > "$TMPDIR_S/app.lume" <<LUME
 get "/head", (req) => {
@@ -177,6 +181,8 @@ check 'grep -q "upstream_interrupted" "$TMPDIR_S/mid.out"' "midstream error fram
 
 if [ "$fail" -ne 0 ]; then
   echo "--- lume log ---"; tail -30 "$TMPDIR_S/lume.log"
+  echo "--- mock stderr ---"
+  for f in "$TMPDIR_S"/*.err; do [ -s "$f" ] && { echo "[$(basename "$f")]"; cat "$f"; }; done
   exit 1
 fi
 echo "OK: head budget failover + body not truncated + midstream error frame (head ${HEAD_TIME}s, body ${BODY_TIME}s)"
