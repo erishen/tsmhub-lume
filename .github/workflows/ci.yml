@@ -42,7 +42,9 @@ jobs:
             vendor/lume-core/lib
             vendor/.vendor-stamp
           # lume.version 也进 key：版本升级后缓存自动失效，不会复用旧二进制/库。
-          key: lume-vendor-${{ hashFiles('scripts/vendor_lume.sh', 'lume.version') }}
+          # 仓库自带二进制同样进 key：换过二进制（如 12-06 的链接方式变更）后
+          # 缓存必须失效，否则会复用与当前脚本判定不一致的旧产物。
+          key: lume-vendor-${{ hashFiles('scripts/vendor_lume.sh', 'lume.version', 'lume-0.15.3-amd64') }}
 
       - name: 同步 lume 二进制 + lume-core（Linux x86 用仓库 0.15.3）
         run: make vendor
