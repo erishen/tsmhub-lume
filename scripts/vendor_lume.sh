@@ -80,12 +80,22 @@ else
     *) echo "✗ 不支持的架构：$(uname -m)" >&2; exit 1 ;;
   esac
 
-  # Linux x86：优先用仓库自带的 0.15.3（含流式 failover）。若回退到官方
-  # 0.15.1，它不认识 targets/on_attempt，跑回归会静默降级；这里换成同源二进制，
-  # 让 CI 也真正覆盖新语义。静态链接，不依赖 runner 的 musl/glibc 版本。
+  # Linux x86：优先用仓库自带的 0.15.3（含流式 failover）。官方 0.15.1 不认识
+  # targets/on_attempt，跑回归会静默降级，所以这里用同源二进制让 CI 也真跑新语义。
+  # 该二进制必须是静态构建（含静态 OpenSSL），不依赖 runner 的 musl/glibc；
+  # 由 lume 仓 docker/lume-bin.ssl.Dockerfile 产出（debian + libssl-dev + -static）。
   LOCAL_AMD64="$ROOT/lume-0.15.3-amd64"
-  if [ "$os" = "linux" ] && [ "$carch" = "x64" ] && [ -x "$LOCAL_AMD64" ] \
-     && [ "$("$LOCAL_AMD64" --version 2>/dev/null)" = "lume 0.15.3" ]; then
+  if [ "$os" = "linux" ] && [ "$carch" = "x64" ] && [ -f "$LOCAL_AMD64" ]; then
+    # 只有在当前机器上真能跑起来才安装；跑不起来直接 FAIL，绝不静默退回 0.15.1。
+    # 2026-12-06 曾把静态版换成 musl 动态版，runner 缺 /lib/ld-musl-x86_64.so.1，
+    # 静默回退后错误直到 CI 版本断言才暴露，根因难查。
+    amd64_ver="$("$LOCAL_AMD64" --version 2>/dev/null || true)"
+    if [ ! -x "$LOCAL_AMD64" ] || [ "$amd64_ver" != "lume 0.15.3" ]; then
+      echo "✗ 仓库自带 $(basename "$LOCAL_AMD64") 在当前机器不可执行（version 输出: '${amd64_ver:-<空>}'）" >&2
+      echo "  它必须是无动态依赖的静态构建（lume 仓 docker/lume-bin.ssl.Dockerfile 产出）。" >&2
+      echo "  拒绝退回 ${LUME_VERSION}：0.15.1 缺少 targets/on_attempt，failover 回归会被静默跳过。" >&2
+      exit 1
+    fi
     install -m 755 "$LOCAL_AMD64" "$LUME_BIN"
     if [ ! -f "$CORE_LIB/approval.lume" ]; then
       tmp="$ROOT/.vendor-core.$$"
