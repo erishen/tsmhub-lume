@@ -1,0 +1,45 @@
+version: 2
+updates:
+  # 前端 / 构建链（根 package.json + package-lock.json）
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(root)"
+
+  # MCP server 运行时依赖（mcp/package.json + mcp/package-lock.json）
+  - package-ecosystem: npm
+    directory: /mcp
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(mcp)"
+
+  # GitHub Actions（示例：actions/checkout、setup-node 等）
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(ci)"
+
+  # 两个独立 Go 小工具
+  - package-ecosystem: gomod
+    directory: /deploy/mcp-sandbox
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(mcp-sandbox)"
+
+  - package-ecosystem: gomod
+    directory: /deploy/socket-proxy
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(socket-proxy)"

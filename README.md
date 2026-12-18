@@ -88,7 +88,7 @@ make test-fe     # frontend unit tests only (vitest, jsdom)
 make test-local  # static gate + self-contained smoke + /v1 hot-path regression on a temp instance
 make test-hotpath # /v1 hot-path regression only (temp instance + mock upstream, auto-cleanup)
 make docker      # build image + (re)start the container; both arches build the lume
-                 # base from the committed 0.15.3 binary (scripts/build_lume_base.sh)
+                 # base from the committed 0.16.6 binary (scripts/build_lume_base.sh)
 make check       # lume --check: syntax + types
 make typecheck   # tsc --noEmit
 make ui          # esbuild → www/app.js
@@ -191,7 +191,7 @@ LLM app/client  --X-Api-Key / Authorization: Bearer: sk-tr-…-->  Lume /v1/*  -
 > ⚠️ **Basic Auth is site-wide**: once `HTPASSWD_FILE` is configured, Lume performs Basic Auth at the C layer on every path (including `/v1/*`) before the upper-layer key pass-through runs. So after enabling auth for external exposure, OpenAI-compatible clients must send Basic Auth credentials on the same request in addition to their own `sk-tr-` key (or use a reverse proxy to expose `/v1/*` through an entry without htpasswd). This is not an issue when listening only on local `127.0.0.1` with Basic Auth disabled.
 
 > ✅ **Streaming (lume ≥ v0.14.1)**: `/v1/*` uses the `proxy_stream` envelope — Lume connects to the upstream and **writes each chunk as it reads it** (true streaming, no full-response buffering). `stream:true` SSE arrives chunk by chunk (faster first byte, O(chunk) memory), and OpenAI clients consume it as a normal event stream.
-> Docker uses v0.14.2 (downloaded from the release), and the local vendor worktree is the same version, so behavior matches.
+> The production container ships the committed 0.16.6 binary (statically built from the local worktree); the vendor/release fallback still uses the `LUME_VERSION` pin in `lume.version`. Both provide the `proxy_stream` envelope.
 > Lume versions earlier than v0.14.1 lack the `proxy_stream` envelope, so `/v1/*` falls back to non-streaming (it waits for the full response and returns it at once — functional but not token-level); long generations are covered by `timeout: 300s`.
 >
 > ✅ **Float precision (lume v0.14.2)**: lume's `stringify`/`str()`/`print()` use `lume_fmt_double` (shortest round-trip, aligned with Go's json), so `cost_usd`/`error_rate` are no longer truncated by `%g`. The admin plane's `/api/*` `proxy` also **passes the upstream JSON text through verbatim** (no re-serialization), and the aggregation endpoint `/api/overview` keeps full precision, matching the upstream.
@@ -212,8 +212,9 @@ GET /api/edge/usage?days=7
 > only (never the plaintext key), so the two ledgers can be reconciled before a future
 > cutover. `on_chunk` returns each chunk unchanged, so the client receives the
 > byte-identical upstream stream.
-> On the locked lume v0.14.2 the unknown `on_chunk` envelope field is ignored, so this
+> With runtimes older than v0.15.3 the unknown `on_chunk` envelope field is ignored, so this
 > degrades to "no observation data" without changing any behavior — CI is unaffected.
+> The production runtime (0.16.6) supports it.
 
 ## Shadow protocol comparison (stage 2, opt-in)
 
@@ -243,7 +244,7 @@ match if both carry content + finish + usage. Results land in `stream_rows` /
 Reproduce a `match=1` (both sides identical) with the bundled fixture:
 
 ```
-python3 poc/mock_shadow_match.py 18225 &
+python3 scripts/fixtures/mock_shadow_match.py 18225 &
 TSM_BASE=http://127.0.0.1:18225 SHADOW_PROTOCOL=anthropic \
 SHADOW_UPSTREAM=http://127.0.0.1:18225/anthropic SHADOW_STREAM=1 ...
 → GET /api/edge/shadow: stream_totals.all_matched = 1
@@ -272,10 +273,11 @@ Usage is parsed from the streamed SSE tail via `on_chunk` and written to `lume_u
 in `EDGE_DB` (key **prefix** only, never plaintext). Over-limit requests get `429`
 (rate) / `402` (quota) **before** proxying upstream. Ledger: `GET /api/edge/billing`.
 
-> Production container lume is **0.15.3** (built from the `work/lume/lume` worktree
-> with `on_chunk`/`hex_decode` and pre-first-byte streaming failover; see
-> `docs/cutover-plan.md`). Both arm64 and x86 now copy the committed
-> `lume-0.15.3-{arm64,amd64}` binary; the official v0.15.1 tarball is no longer a
+> Production container lume is **0.16.6** (statically built from the
+> `work/lume/lume` worktree with `on_chunk`/`hex_decode`, pre-first-byte streaming
+> failover and the 0.16.x MCP path-guard / typecheck fixes; see
+> `docs/cutover-plan.md`). Both arm64 and x86 copy the committed
+> `lume-0.16.6-{arm64,amd64}` binary; the official v0.15.1 tarball is no longer a
 > container fallback. `lume.version` still pins v0.15.1 for the vendor/release
 > fallback path. tsm-hub still records its own `lume-internal` usage for cost
 > attribution; with all-free models (`cost=0`) there is no double charging.
@@ -344,7 +346,7 @@ Dark theme, responsive sidebar, upstream health refreshed automatically every 30
 ## Docker
 
 No host Node is needed in the container: the `Dockerfile` builds in two stages and the runtime is just alpine + the lume binary (uid 10001, non-root), with one process serving static files, SPA fallback, and `/api/*`.
-`make docker` builds a one-layer `lume-bin:0.15.3-{arm64,amd64}` COPY source from the committed binary via `scripts/build_lume_base.sh`; `Dockerfile.clean` defaults to `lume-bin:0.15.3-${TARGETARCH}`, so even a plain `docker build` stays on the target architecture. No release tarball is downloaded. The legacy `Dockerfile` still uses `lume.version` + tarball, but it is outside the `make docker` and CI paths. Builds remain network-free apart from the Alpine package index (the VM's apk CDN / GitHub are often TLS-reset).
+`make docker` builds a one-layer `lume-bin:0.16.6-{arm64,amd64}` COPY source from the committed binary via `scripts/build_lume_base.sh`; `Dockerfile.clean` defaults to `lume-bin:0.16.6-${TARGETARCH}`, so even a plain `docker build` stays on the target architecture. No release tarball is downloaded. The legacy `Dockerfile` still uses `lume.version` + tarball, but it is outside the `make docker` and CI paths. Builds remain network-free apart from the Alpine package index (the VM's apk CDN / GitHub are often TLS-reset).
 
 ```bash
 make docker        # → http://127.0.0.1:19070
@@ -358,4 +360,4 @@ docker compose down
 
 ## Version
 
-`vendor/.vendor-stamp` records the binary version and library source. When a sibling checkout exists locally it is used (measured here: lume `0.14.2` + lume-core worktree `de7ce92`); a fresh clone fetches from the GitHub release using `LUME_VERSION` / `LUME_CORE_TAG` (defaulting to `lume.version`, currently `v0.14.2`).
+`vendor/.vendor-stamp` records the binary version and library source. When a sibling checkout exists locally it is used (measured here: lume `0.16.6` + lume-core worktree `de7ce92`); a fresh clone fetches from the GitHub release using `LUME_VERSION` / `LUME_CORE_TAG` (defaulting to `lume.version`, currently `v0.15.1` / `v0.15.0` — the legacy fallback path, independent of the 0.16.6 container runtime).

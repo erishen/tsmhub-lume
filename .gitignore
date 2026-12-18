@@ -33,3 +33,6 @@ deploy/socket-proxy/socket-proxy
 
 # 运行时数据（config.json / audit.db / GLM 守护状态），不入库
 data/
+
+# 实验性 PoC，只在本地保留；仍在用的 mock fixture 已移到 scripts/fixtures/
+poc/

@@ -3,7 +3,7 @@
 影子路径 /anthropic/v1/messages（非流式 JSON），两者返回**相同**的
 content / usage，用来验证影子比对能输出 match=1（确认一致）。
 
-用法：python3 poc/mock_shadow_match.py [port]   (default 18225)
+用法：python3 scripts/fixtures/mock_shadow_match.py [port]   (default 18225)
 然后：
   TSM_BASE=http://127.0.0.1:18225 \
   SHADOW_PROTOCOL=anthropic SHADOW_UPSTREAM=http://127.0.0.1:18225/anthropic \

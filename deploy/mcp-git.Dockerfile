@@ -11,8 +11,10 @@ FROM node:20-alpine
 # 2026-11-09 由 mcp-bridge（bookworm-slim + apt git）换成本镜像自带 alpine：
 #   371MB → 200MB，容器常驻内存 380MB → 135MB（实测）。
 # alpine 的 apk git 与 Ubuntu/macOS 的 git 行为一致，init/add/commit 已实测通过。
+# 默认走 npm 官方源；国内构建可加 --build-arg NPM_REGISTRY=https://registry.npmmirror.com。
+ARG NPM_REGISTRY=https://registry.npmjs.org
 RUN apk add --no-cache git ca-certificates \
- && npm install -g supergateway --registry=https://registry.npmmirror.com \
+ && npm install -g supergateway --registry=$NPM_REGISTRY \
  && npm cache clean --force
 
 # 沿用上游 entrypoint（supergateway），启动参数由 compose 的 command 传入。
