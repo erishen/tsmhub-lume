@@ -2,14 +2,14 @@
 # 一次性 COPY 全部最新 .lume 源码（避免旧 cutover 累积 129 层触发 max depth）。
 #
 # 基础镜像只作 COPY 源，由 Makefile 按宿主架构选择：arm64/aarch64 用
-# lume-bin:0.15.3-arm64，x86_64/amd64 用 lume-bin:0.15.3-amd64，二者都由
+# lume-bin:0.16.6-arm64，x86_64/amd64 用 lume-bin:0.16.6-amd64，二者都由
 # scripts/build_lume_base.sh 从仓库自带二进制构建。不再依赖 release tarball，
 # 也不再在运行时按 TARGETARCH 覆盖二进制。
 # 不传 build-arg 时按目标架构选基础镜像：Docker 自动提供 TARGETARCH
 # （arm64 / amd64），避免在 arm64 主机上直接 docker build 时把 x86 二进制
 # 复制进 arm64 运行层。make docker / CI 仍会显式传 LUME_BIN_IMAGE。
 ARG TARGETARCH
-ARG LUME_BIN_IMAGE=lume-bin:0.15.3-${TARGETARCH}
+ARG LUME_BIN_IMAGE=lume-bin:0.16.6-${TARGETARCH}
 FROM ${LUME_BIN_IMAGE} AS lume_src
 
 # 整个 build context 只 COPY 这一次。OrbStack buildkit 对多个并发 COPY 读

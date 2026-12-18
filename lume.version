@@ -16,7 +16,7 @@ LUME_CORE_TAG=v0.15.0
 # 仓内自带运行时二进制版本（不带 v）——Makefile/vendor/CI/镜像标签的唯一来源。
 # 文件名与镜像标签统一由它拼出：lume-${LUME_RUNTIME_VERSION}-{amd64,arm64}、
 # lume-bin:${LUME_RUNTIME_VERSION}-{amd64,arm64}。
-LUME_RUNTIME_VERSION=0.15.3
+LUME_RUNTIME_VERSION=0.16.6
 # 流式 failover / 首字节预算回归的最低运行时版本（数字比较，不是精确匹配）。
 # 升级运行时后回归会继续实跑；旧版（如官方 0.15.1）才 SKIP。
 LUME_STREAM_MIN_VERSION=0.15.3
