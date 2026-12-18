@@ -30,20 +30,21 @@ TSM_BASE ?= http://127.0.0.1:9070
 PROM_URL ?= http://127.0.0.1:19092
 
 # lume 版本/SHA 的唯一数据源（lume.version），供 Makefile / shell / CI 共用。
-# 升级 lume：改 lume.version，并替换仓库根目录的 lume-0.15.3-{arm64,amd64}。
+# 升级 lume：只改 lume.version 的 LUME_RUNTIME_VERSION，并替换仓库根目录的
+# lume-$(LUME_RUNTIME_VERSION)-{arm64,amd64}；不要各处硬编码版本号。
 include lume.version
-export LUME_VERSION LUME_SHA256
+export LUME_VERSION LUME_SHA256 LUME_RUNTIME_VERSION LUME_STREAM_MIN_VERSION
 
 # Dockerfile.clean 的 lume 二进制来源（只作 COPY 源）：按宿主架构从仓库自带
-# 的 0.15.3 二进制打一个 1 层基础镜像，不再下载 release tarball，也不在
+# 的二进制打一个 1 层基础镜像，不再下载 release tarball，也不在
 # Dockerfile 里按 TARGETARCH 覆盖。Linux arm64 的 uname 是 aarch64，必须一并识别。
 ARCH := $(shell uname -m)
 ifneq (,$(filter arm64 aarch64,$(ARCH)))
-LUME_BIN ?= lume-0.15.3-arm64
-LUME_BIN_IMAGE ?= lume-bin:0.15.3-arm64
+LUME_BIN ?= lume-$(LUME_RUNTIME_VERSION)-arm64
+LUME_BIN_IMAGE ?= lume-bin:$(LUME_RUNTIME_VERSION)-arm64
 else
-LUME_BIN ?= lume-0.15.3-amd64
-LUME_BIN_IMAGE ?= lume-bin:0.15.3-amd64
+LUME_BIN ?= lume-$(LUME_RUNTIME_VERSION)-amd64
+LUME_BIN_IMAGE ?= lume-bin:$(LUME_RUNTIME_VERSION)-amd64
 endif
 DOCKER_PREREQ :=
 DOCKER_LUME_BASE = bash scripts/build_lume_base.sh $(LUME_BIN) $(LUME_BIN_IMAGE)
@@ -139,7 +140,7 @@ test-large-body:
 # 容器：http://127.0.0.1:19070（容器内 9070，并挂 tsm-hub 网络 alias）。
 docker: $(DOCKER_PREREQ)
 	@bash scripts/guard_expose.sh docker
-	# 基础镜像（COPY 源）：按宿主架构从仓库自带的 0.15.3 二进制构建
+	# 基础镜像（COPY 源）：按宿主架构从仓库自带的 $(LUME_RUNTIME_VERSION) 二进制构建
 	@$(DOCKER_LUME_BASE)
 	# 只重建网关自身：mcp-sandbox 等支撑服务需要各自的 arm64 产物，
 	# 缺失时会让整仓 --build 失败，与网关发布无关。

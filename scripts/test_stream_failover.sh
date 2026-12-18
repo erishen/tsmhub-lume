@@ -8,7 +8,8 @@
 #   4) 401 触发备候选，400/404 作为请求/路由错误直接透传；
 #   5) 连接失败切备候选；全部连接失败返回 502。
 #
-# 旧版 lume（如官方 0.15.1）没有 targets/on_attempt，脚本会显式 SKIP；CI 有单独断言防止静默降级。
+# 旧版 lume（如官方 0.15.1）没有 targets/on_attempt，脚本会显式 SKIP；
+# 版本下限统一在 lume.version（LUME_STREAM_MIN_VERSION），数字比较，避免升级后静默 SKIP。
 # 依赖：python3、curl；临时实例和 mock 自动清理。
 set -uo pipefail
 
@@ -21,6 +22,7 @@ for v in $(env | sed -n 's/^\(TSM_HUB_KEY_[A-Za-z0-9_]*\)=.*/\1/p'); do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/lume_version.sh"
 LUME="${LUME:-$ROOT/vendor/lume/bin/lume}"
 ENTRY="$ROOT/tsmhub_lume.lume"
 TOKEN="sk-tr-streamfailtest"
@@ -29,8 +31,8 @@ TOKEN="sk-tr-streamfailtest"
 [ -f "$ENTRY" ] || { echo "FAIL: missing $ENTRY" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 required" >&2; exit 1; }
 
-if ! "$LUME" --version 2>/dev/null | grep -q '0\.15\.3'; then
-  echo "SKIP: $(basename "$LUME") $("$LUME" --version 2>/dev/null | head -1) lacks targets/on_attempt"
+if ! lume_has_stream_failover "$LUME"; then
+  echo "SKIP: $(basename "$LUME") $("$LUME" --version 2>/dev/null | head -1) lacks targets/on_attempt (need >= $LUME_STREAM_MIN_VERSION)"
   exit 0
 fi
 

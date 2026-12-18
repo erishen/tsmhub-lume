@@ -6,7 +6,8 @@
 #   2) 响应头已返回后的慢 body 仍使用总预算，不会被首字节份额提前截断；
 #   3) 响应头后上游断流时补 OpenAI 兼容的 data 错误帧，而不是静默半截。
 #
-# 旧版 lume（无 targets/on_attempt）不支持该路径，脚本显式 SKIP。
+# 旧版 lume（无 targets/on_attempt）不支持该路径，脚本显式 SKIP；
+# 版本下限统一在 lume.version（LUME_STREAM_MIN_VERSION），数字比较，避免升级后静默 SKIP。
 # 依赖：python3、curl；临时实例和 mock 自动清理。
 set -uo pipefail
 
@@ -16,13 +17,14 @@ for v in TSM_ADMIN TSM_ADMIN_FILE TSM_CLIENT_KEY TSM_LUME_AUTH LLM_API_KEY \
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/lume_version.sh"
 LUME="${LUME:-$ROOT/vendor/lume/bin/lume}"
 
 [ -x "$LUME" ] || { echo "FAIL: missing $LUME (run make vendor first)" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 required" >&2; exit 1; }
 
-if ! "$LUME" --version 2>/dev/null | grep -q '0\.15\.3'; then
-  echo "SKIP: $(basename "$LUME") lacks per-candidate head budget"
+if ! lume_has_stream_failover "$LUME"; then
+  echo "SKIP: $(basename "$LUME") $("$LUME" --version 2>/dev/null | head -1) lacks per-candidate head budget (need >= $LUME_STREAM_MIN_VERSION)"
   exit 0
 fi
 

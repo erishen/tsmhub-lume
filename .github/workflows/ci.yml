@@ -1,7 +1,7 @@
 # tsmhub-lume CI —— 静态门禁 + 自包含冒烟 + docker 镜像构建/启动冒烟
 #
 # 全部自包含，不依赖本地镜像 / 兄弟 checkout / 上游服务：
-#   - Linux x86 的 lume 用仓库静态 lume-0.15.3-amd64；其余平台由 make vendor 从 release 拉
+#   - Linux x86 的 lume 用仓库静态 lume-${LUME_RUNTIME_VERSION}-amd64；其余平台由 make vendor 从 release 拉
 #   - 镜像构建所需的 lume tarball 由 make 在宿主侧下载 + SHA256 校验后 COPY 进镜像
 #     （构建期零网络依赖，避免 CI 内 apk CDN / GitHub 被 TLS 重置）
 #   - 冒烟不要求上游 tsm-hub 在线（--no-upstream）
@@ -22,6 +22,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 版本常量只在 lume.version 维护；CI 的断言/缓存 key/镜像标签都从它读取，
+      # 避免升级时只改一半（历史上 lume.version 与 Makefile/CI 各写各的）。
+      - name: 读取 lume 版本常量
+        run: |
+          . ./lume.version
+          echo "LUME_RUNTIME_VERSION=$LUME_RUNTIME_VERSION" >> "$GITHUB_ENV"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -32,7 +39,7 @@ jobs:
           go-version: "1.22"
           cache: false
 
-      # Linux x86 由 make vendor 装入仓库自带的 0.15.3，CI 因此能实跑流式
+      # Linux x86 由 make vendor 装入仓库自带的 ${LUME_RUNTIME_VERSION}，CI 因此能实跑流式
       # failover 回归；lume-core/lib 仍从 release 拉取，这里缓存避免反复下载。
       - name: 缓存 lume 二进制 + lume-core
         uses: actions/cache@v4
@@ -44,13 +51,13 @@ jobs:
           # lume.version 也进 key：版本升级后缓存自动失效，不会复用旧二进制/库。
           # 仓库自带二进制同样进 key：换过二进制（如 12-06 的链接方式变更）后
           # 缓存必须失效，否则会复用与当前脚本判定不一致的旧产物。
-          key: lume-vendor-${{ hashFiles('scripts/vendor_lume.sh', 'lume.version', 'lume-0.15.3-amd64') }}
+          key: lume-vendor-${{ hashFiles('scripts/vendor_lume.sh', 'scripts/lume_version.sh', 'lume.version', 'lume-*-amd64') }}
 
-      - name: 同步 lume 二进制 + lume-core（Linux x86 用仓库 0.15.3）
+      - name: 同步 lume 二进制 + lume-core（Linux x86 用仓库自带版本）
         run: make vendor
 
-      - name: 校验流式 failover 运行时（禁止静默退回 0.15.1）
-        run: test "$(vendor/lume/bin/lume --version | head -1)" = "lume 0.15.3"
+      - name: 校验流式 failover 运行时（禁止静默退回旧版）
+        run: test "$(vendor/lume/bin/lume --version | head -1)" = "lume ${LUME_RUNTIME_VERSION}"
 
       - name: sandbox-proxy 单元测试
         run: make sandbox-proxy-test
@@ -67,18 +74,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 读取 lume 版本常量
+        run: |
+          . ./lume.version
+          echo "LUME_RUNTIME_VERSION=$LUME_RUNTIME_VERSION" >> "$GITHUB_ENV"
+
       - name: 设置 Buildx（层缓存走 GHA）
         uses: docker/setup-buildx-action@v3
 
       # Dockerfile.clean 的基础镜像只作 COPY 源，直接从仓库自带静态二进制构建，
-      # 不再下载 release tarball，也不再依赖官方 0.15.1 标签。
-      - name: 构建 lume 基础镜像（仓库静态 0.15.3 amd64）
-        run: bash scripts/build_lume_base.sh lume-0.15.3-amd64 lume-bin:0.15.3-amd64
+      # 不再下载 release tarball，也不再依赖官方 release 标签。
+      - name: 构建 lume 基础镜像（仓库静态 amd64）
+        run: bash scripts/build_lume_base.sh "lume-${LUME_RUNTIME_VERSION}-amd64" "lume-bin:${LUME_RUNTIME_VERSION}-amd64"
 
       - name: 构建并冒烟生产同款镜像（Dockerfile.clean）
         run: |
           docker build -f Dockerfile.clean -t tsmhub-lume:clean .
-          docker run --rm --entrypoint /usr/local/bin/lume tsmhub-lume:clean --version | grep -q 'lume 0.15.3'
+          docker run --rm --entrypoint /usr/local/bin/lume tsmhub-lume:clean --version | grep -q "lume ${LUME_RUNTIME_VERSION}"
           docker run -d --name tsmhub-lume-clean-test -p 127.0.0.1:19070:9070 \
             -e LUME_ADMIN_LOCAL=on tsmhub-lume:clean
           sleep 3
