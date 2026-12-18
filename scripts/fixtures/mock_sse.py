@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SSE/JSON upstream for the on_chunk PoC (poc/on-chunk-test.lume, gateway.lume).
+"""SSE/JSON upstream fixture for the on_chunk / shadow-protocol regressions.
 
 Serves:
   GET  /sse                                  -> OpenAI-style SSE stream (~46KB,
@@ -10,7 +10,7 @@ Serves:
 
 Content-Length is set so Lume's relay_body reads in 16384-byte blocks and calls
 the on_chunk DSL hook once per block (~3-4 blocks). Deterministic, stdlib only.
-Usage: python3 poc/mock_sse.py [port]  (default 18221)
+Usage: python3 scripts/fixtures/mock_sse.py [port]  (default 18221)
 """
 import http.server
 import json

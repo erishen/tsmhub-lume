@@ -87,7 +87,7 @@ json.dump(cfg, open(os.path.join(os.environ["DATA_DIR"], "config.json"), "w"))
 PY
 
 echo ">> mock SSE upstream 127.0.0.1:$MOCK_PORT"
-MOCK_DUMP_BODY="$TMPDIR_H/upstream.log" python3 "$ROOT/poc/mock_sse.py" "$MOCK_PORT" >"$MOCK_LOG" 2>&1 &
+MOCK_DUMP_BODY="$TMPDIR_H/upstream.log" python3 "$ROOT/scripts/fixtures/mock_sse.py" "$MOCK_PORT" >"$MOCK_LOG" 2>&1 &
 MOCK_PID=$!
 disown "$MOCK_PID" 2>/dev/null || true
 
