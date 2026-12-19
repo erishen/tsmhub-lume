@@ -42,7 +42,7 @@ jobs:
       # Linux x86 由 make vendor 装入仓库自带的 ${LUME_RUNTIME_VERSION}，CI 因此能实跑流式
       # failover 回归；lume-core/lib 仍从 release 拉取，这里缓存避免反复下载。
       - name: 缓存 lume 二进制 + lume-core
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             vendor/lume/bin/lume
