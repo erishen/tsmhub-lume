@@ -80,7 +80,7 @@ jobs:
           echo "LUME_RUNTIME_VERSION=$LUME_RUNTIME_VERSION" >> "$GITHUB_ENV"
 
       - name: 设置 Buildx（层缓存走 GHA）
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Dockerfile.clean 的基础镜像只作 COPY 源，直接从仓库自带静态二进制构建，
       # 不再下载 release tarball，也不再依赖官方 release 标签。
