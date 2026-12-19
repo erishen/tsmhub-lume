@@ -213,3 +213,35 @@ groups:
         annotations:
           summary: "cicdkit 构建 p95 耗时过高"
           description: "近 15 分钟构建耗时 p95 超过 10 分钟，可能是基础镜像拉取慢、构建上下文变大或宿主机资源紧张。结合 cicdkit 面板「构建耗时 p50/p95」确认。"
+
+      # ===== worker 内存（2026-12-19 事故的护栏）=====
+      # 事故形态：/metrics 每次抓取把全表 JSON 解析一遍，单 worker 峰值 ~100MB，
+      # 24 个 worker 把 2g 上限顶穿（1.4~1.58GB，只涨不落，只能重建容器）。应用层
+      # 已改 SQL 聚合、worker 减到 8、GC 阈值封顶 8M 并加请求边界回收；这两条规则
+      # 防的是「下一个按数据量分配的 handler」重演同一件事。
+      # lume_* 是 prefork 下的**单进程采样**（每次抓取落到哪个 worker 随机），所以
+      # 一律先 max by (pid) 再判阈值，绝不要 sum。
+      - alert: CicdkitWorkerRssHigh
+        # 健康水位：单 worker 18~24MB（8 个 worker 容器整体 ~60MB）。120MB 是事故
+        # 峰值（~100MB）之上留的余量，到这条线说明又有 handler 在按数据量分配。
+        expr: max by (pid) (max_over_time(lume_rss_bytes{job="cicdkit-lume"}[10m])) > 120e6
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cicdkit worker {{ $labels.pid }} 常驻内存 {{ $value | humanize1024 }}B"
+          description: "单个 worker 10 分钟窗口内 RSS 超过 120MB 且已持续 15 分钟。先看 `max by (pid) (lume_rss_bytes{job=\"cicdkit-lume\"})` 是不是只有一两个 worker 胖（那是处理大请求的进程），再按 `lume_gc_pending_bytes` 判断是分配没回收还是真的把数据留在堆里。对照 README「慢路径 worker 池」的乘数：预算 ≈ workers × 单 worker 峰值。"
+
+      - alert: CicdkitWorkerGcSaturated
+        # pending 贴着 ceiling 走 = 阈值已经封顶、GC 每次都按上限触发（内存压力
+        # 的直接信号）。ceiling=0 表示不设上限（旧行为），那种配置下这条不成立，
+        # 所以显式要求 ceiling > 0。
+        expr: |
+          lume_gc_pending_bytes{job="cicdkit-lume"} > 0.9 * lume_gc_ceiling_bytes{job="cicdkit-lume"}
+            and on(pid) (lume_gc_ceiling_bytes{job="cicdkit-lume"} > 0)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cicdkit worker {{ $labels.pid }} 的 GC 待回收量贴着上限"
+          description: "gc_pending 长期超过 ceiling 的 90%，说明单个请求就能把待回收量推到上限：要么调小 LUME_GC_REQUEST_BYTES 让它在请求边界更早回收，要么那个 handler 本身还在全量解析（参考 2026-12-19 的 /metrics 事故）。pending 是请求中途采到的值，单点高不代表泄漏，所以要 for: 15m。"
