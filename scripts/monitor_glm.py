@@ -61,6 +61,8 @@ def _env(name, default=""):
 
 def notify(title, text):
     """推钉钉群：复用 .env 里的 DINGTALK_*，和 dingtalk-bridge 共用同一个机器人（含加签）。"""
+    if not text.startswith("【运维告警】"):
+        text = "【运维告警】" + text
     url = _env("DINGTALK_WEBHOOK_URL")
     if not url:
         print("  [notify] 未配置 DINGTALK_WEBHOOK_URL，跳过推送")
@@ -145,10 +147,22 @@ def probe(glm, model):
         return False, str(e)[:80]
 
 
-def admin_get(token, path):
-    req = urllib.request.Request(GW + path, headers={"X-Admin-Token": token})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.load(r)
+def admin_get(token, path, retries=3):
+    """读网关 JSON。偶发 socket.timeout 不该让整脚本崩（原实现无 try/except，
+    一次超时就抛 traceback 退出 1）。这里短重试，最终失败返回 None 由调用方处理。"""
+    last = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(GW + path, headers={"X-Admin-Token": token})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.load(r)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            print(f"  [admin_get] 第{i + 1}/{retries} 次读取 {path} 失败：{type(e).__name__}: {str(e)[:60]}")
+            if i < retries - 1:
+                time.sleep(2)
+    print(f"  [admin_get] 重试 {retries} 次仍失败，放弃：{type(last).__name__}")
+    return None
 
 
 def admin_upsert_route(token, route):
@@ -192,6 +206,9 @@ def main():
         sys.exit(1)
 
     routes = admin_get(token, "/api/routes")
+    if routes is None:
+        print("[!] 网关 /api/routes 重试后仍不可达（可能正忙或未起），本次跳过，退出码 2")
+        sys.exit(2)
     if isinstance(routes, dict) and "routes" in routes:  # tsmhub-lume: {"routes":[...]}
         routes = routes["routes"]
     if isinstance(routes, list):  # 兼容 list / dict 两种返回
