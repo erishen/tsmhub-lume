@@ -20,7 +20,7 @@ jobs:
     name: 静态门禁 + 自包含冒烟
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 版本常量只在 lume.version 维护；CI 的断言/缓存 key/镜像标签都从它读取，
       # 避免升级时只改一半（历史上 lume.version 与 Makefile/CI 各写各的）。
@@ -72,7 +72,7 @@ jobs:
     name: 镜像构建 + 启动冒烟
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: 读取 lume 版本常量
         run: |
