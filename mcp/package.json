@@ -5,7 +5,7 @@
   "description": "tsm-hub 网关预装的 MCP server 依赖（npm 系）",
   "overrides": {
     "minimatch": "11.0.31",
-    "glob": "14.0.9",
+    "glob": "15.0.20",
     "@hono/node-server": "2.1.6",
     "cross-spawn": "7.1.1",
     "@modelcontextprotocol/sdk": "1.32.2",
