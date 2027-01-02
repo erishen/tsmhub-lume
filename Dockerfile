@@ -15,7 +15,7 @@
 # 再次校验再解包 —— 构建期零网络依赖（VM 内 apk CDN / GitHub 都可能被重置），
 # 本机与 CI 行为一致。
 
-ARG NODE_IMAGE=node:20-alpine
+ARG NODE_IMAGE=node:22-alpine
 ARG RUNTIME_IMAGE=alpine:3.20
 
 # ---------- 阶段 1：React 控制台 ----------

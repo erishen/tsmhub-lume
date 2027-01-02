@@ -35,7 +35,7 @@ type sandboxLang struct{ image, command, filename string }
 
 var languages = map[string]sandboxLang{
 	"python":     {"python:3.11-slim", "python3 /tmp/code.py", "code.py"},
-	"javascript": {"node:20-slim", "node /tmp/code.js", "code.js"},
+	"javascript": {"node:22-slim", "node /tmp/code.js", "code.js"},
 	"shell":      {"alpine:3.19", "sh /tmp/code.sh", "code.sh"},
 	"java":       {"eclipse-temurin:17-jdk", "java /tmp/Main.java", "Main.java"},
 	"go":         {"golang:1.22-alpine", "env GOPATH=/tmp/gopath GOCACHE=/tmp/gocache go run /tmp/code.go", "code.go"},

@@ -28,7 +28,7 @@ import (
 const dockerSocket = "/var/run/docker.sock"
 
 var defaultImages = []string{
-	"python:3.11-slim", "node:20-slim", "alpine:3.19",
+	"python:3.11-slim", "node:22-slim", "alpine:3.19",
 	"eclipse-temurin:17-jdk", "golang:1.22-alpine", "rust:1.75-alpine",
 	"sandbox-gcc:alpine",
 }
