@@ -16,7 +16,7 @@ WORKDIR /src
 COPY mcp_gateway.c /src/mcp_gateway.c
 RUN gcc -O2 -std=c11 -Wall -Wextra -o /mcp_gateway /src/mcp_gateway.c
 
-FROM node:20-alpine
+FROM node:22-alpine
 COPY --from=build /mcp_gateway /usr/local/bin/mcp_gateway
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/mcp_gateway"]

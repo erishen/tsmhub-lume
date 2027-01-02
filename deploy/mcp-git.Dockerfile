@@ -6,7 +6,7 @@
 # 工作区挂载：由 docker-compose.yml 把宿主工作区挂进容器同路径，
 # 且是 `:rw` —— git 的 add/commit 需要写 .git。
 #
-FROM node:20-alpine
+FROM node:22-alpine
 
 # 2026-11-09 由 mcp-bridge（bookworm-slim + apt git）换成本镜像自带 alpine：
 #   371MB → 200MB，容器常驻内存 380MB → 135MB（实测）。
@@ -19,6 +19,6 @@ RUN apk add --no-cache git ca-certificates \
 
 # 沿用上游 entrypoint（supergateway），启动参数由 compose 的 command 传入。
 
-# 必须显式声明：基础镜像（node:20-alpine）的 ENTRYPOINT 是 docker-entrypoint.sh，
+# 必须显式声明：基础镜像（node:22-alpine）的 ENTRYPOINT 是 docker-entrypoint.sh，
 # 不写这一行时 compose 的 command(--stdio ...) 会被当成 node 的参数直接报错。
 ENTRYPOINT ["supergateway"]

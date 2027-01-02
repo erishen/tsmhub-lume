@@ -36,7 +36,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       # 与 mcp-sandbox 的 languages[].image 保持一致；新增语言时两处同改。
-      ALLOWED_IMAGES: "python:3.11-slim,node:20-slim,alpine:3.19,eclipse-temurin:17-jdk,golang:1.22-alpine,rust:1.75-alpine,sandbox-gcc:alpine"
+      ALLOWED_IMAGES: "python:3.11-slim,node:22-slim,alpine:3.19,eclipse-temurin:17-jdk,golang:1.22-alpine,rust:1.75-alpine,sandbox-gcc:alpine"
     networks:
       - tsm-hub_default
 
