@@ -52,7 +52,8 @@ DOCKER_LUME_BASE = bash scripts/build_lume_base.sh $(LUME_BIN) $(LUME_BIN_IMAGE)
 .PHONY: vendor auth check typecheck ui node_modules test-fe test test-local test-hotpath test-stream-failover test-stream-head-budget test-large-body run dev stop smoke clean logs-clean logs-rotate docker docker-logs docker-down sandbox-proxy sandbox sandbox-proxy-test dashboard-check alert-check privacy-check install-hooks
 
 vendor:
-	@bash scripts/vendor_lume.sh
+	@bash scripts/vendor_lume.sh --check >/dev/null 2>&1 \
+		|| bash scripts/vendor_lume.sh
 
 # 交互式生成 Basic Auth 账号（bcrypt + 角色列）到 .data/htpasswd；
 # 启用方式见脚本末尾提示，默认不启用（本机 loopback 用法不变）。
